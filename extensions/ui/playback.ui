@@ -8,6 +8,16 @@ YT_X_TXT_COPY_PLAYLIST="Copy Playlist URL"
 YT_X_TXT_QUALITY="Watch (choose quality)"
 : "${YT_X_QUALITY:=720}" # preferred video resolution, set it in the config file
 
+# yt-x draws pictures for kitty with "unicode placeholders", which Konsole and
+# most terminals lack. chafa finds out what each one supports.
+if [ "$CONFIG_IMAGE_RENDERER" = "icat" ] && [ -z "$KITTY_WINDOW_ID" ] && [ "$TERM_PROGRAM" != "ghostty" ]; then
+  CONFIG_IMAGE_RENDERER="chafa"
+  # Konsole removes a picture when something is written on it, such as fzf's "1/20".
+  YT_X_FZF_BASE="$YT_X_FZF_BASE --preview-window=noinfo"
+  CONFIG_FZF_OPTS="$CONFIG_FZF_OPTS --preview-window=noinfo"
+  export FZF_DEFAULT_OPTS="$CONFIG_FZF_OPTS"
+fi
+
 _yt_x_in_playlist() {
   case "$STATE_CURRENT_PLAYLIST_URL" in
   *results\?search_query=*) return 1 ;;

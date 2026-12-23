@@ -32,7 +32,7 @@ ytx_sha="05cfce98fe2d3bf4ceded89e19f278c465bab4e2170916202432df8c763c49b4"
 
 packages() { # with the system's package manager
   missing=
-  for cmd in mpv jq curl python3 ffmpeg flock sha256sum ip fzf kitty; do
+  for cmd in mpv jq curl python3 ffmpeg flock sha256sum ip fzf kitty chafa; do
     have "$cmd" || missing="$missing $cmd"
   done
   # openSUSE and others split sqlite3 from python3.
@@ -43,7 +43,7 @@ packages() { # with the system's package manager
   [ -n "$missing" ] || return 0
   echo "Missing:$missing"
 
-  common="mpv jq curl ffmpeg util-linux coreutils fzf kitty"
+  common="mpv jq curl ffmpeg util-linux coreutils fzf kitty chafa"
   if have pacman; then
     set -- pacman -S --needed ${yes:+--noconfirm} $common python iproute2 libnotify yt-dlp yt-dlp-ejs deno shader-slang ttf-jetbrains-mono-nerd
   elif have apt-get; then

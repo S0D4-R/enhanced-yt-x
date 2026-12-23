@@ -29,7 +29,7 @@ cd enhanced-yt-x
 
 The installer looks for what is missing and installs it:
 
-- **With your package manager** (`pacman`, `apt`, `dnf` or `zypper`; it shows the command and asks): mpv, jq, curl, Python 3, ffmpeg, fzf and kitty.
+- **With your package manager** (`pacman`, `apt`, `dnf` or `zypper`; it shows the command and asks): mpv, jq, curl, Python 3, ffmpeg, fzf, kitty and chafa.
 - **From their official GitHub releases, checking the checksum**, into `~/.local/bin`, only if your system lacks them or has a version that is too old: yt-x, yt-dlp, deno and fzf.
 
 Then it copies the extensions to `~/.config/yt-x` and adds its settings at the end of `~/.config/yt-x/config` (see `config.example`). Every file it changes is backed up as `*.bak-<date>`. `./install.sh --yes` does not ask; `./install.sh --no-deps` only copies the files.
@@ -39,6 +39,7 @@ Then it copies the extensions to `~/.config/yt-x` and adds its settings at the e
 | **Tested on** | Arch Linux, Debian 13 and Fedora 45. `zypper` (openSUSE) is not tested |
 | **mpv** | 0.39 or newer. Ubuntu 24.04 has an older one, so the installer stops there |
 | **kitty** | 0.51 or newer for the tabs and the CRT filter. Without it, the rest works |
+| **Pictures** | kitty, or any terminal that [chafa](https://hpjansson.org/chafa/) supports, such as Konsole |
 | **Icons** | kitty has them. Other terminals need a [Nerd Font](https://www.nerdfonts.com) |
 
 To update: `git pull && ./install.sh`. If videos stop working, update yt-dlp first (`yt-dlp -U`, or your package manager).
