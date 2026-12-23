@@ -1,0 +1,192 @@
+#!/usr/bin/env sh
+# A YouTube link in the search box is opened instead of searched:
+# a video shows its menu (inside its playlist, if the link has one), and a
+# playlist or channel shows its list.
+
+TXT_SEARCH_FILTER_HELP="$TXT_SEARCH_FILTER_HELP
+Paste a YouTube link    –  opens its menu"
+
+_yt_x_link_param() {
+  printf '%s\n' "$1" | sed -nE "s/^[^?]*\?(.*&)?$2=([A-Za-z0-9_-]+).*/\2/p"
+}
+
+# The search history shows "▶ name" for a link; the link itself is kept apart.
+YT_X_LINKS_FILE="$CLI_CACHE_DIR/search-links.tsv"
+
+# $1: link   $2: name of what it opens
+_yt_x_remember_link() {
+  local name
+  [ "$CONFIG_ENABLE_SEARCH_HISTORY" = "true" ] || return 0
+  name="$(printf '%s' "$2" | tr '\t\n' '  ')"
+  case "$name" in
+  "" | null)
+    _yt_x_remember_search "$1"
+    return
+    ;;
+  esac
+  name="▶ $name"
+  {
+    [ -f "$YT_X_LINKS_FILE" ] && NAME="$name" awk -F '\t' '$1 != ENVIRON["NAME"]' "$YT_X_LINKS_FILE" | tail -n 99
+    printf '%s\t%s\n' "$name" "$1"
+  } >"$YT_X_LINKS_FILE.$$" && mv "$YT_X_LINKS_FILE.$$" "$YT_X_LINKS_FILE"
+  _yt_x_remember_search "$name"
+}
+
+# What the page of a video says about it, as JSON. $1: address
+_yt_x_video_page() {
+  curl -s --max-time 15 "$1" | python3 -I -c '
+import json, re, sys
+page = sys.stdin.read()
+start = re.search(r"\"videoDetails\":", page)
+if start:
+    video = json.JSONDecoder().raw_decode(page, start.end())[0]
+    date = re.search(r"\"publishDate\":\"(\d{4})-(\d\d)-(\d\d)", page)
+    print(json.dumps({
+        "title": video.get("title"), "author_name": video.get("author"),
+        "author_url": "https://www.youtube.com/channel/" + video.get("channelId", ""),
+        "duration": int(video.get("lengthSeconds") or 0) or None,
+        "view_count": int(video["viewCount"]) if video.get("viewCount") else None,
+        "description": (video.get("shortDescription") or "")[:1000] or None,
+        "upload_date": "".join(date.groups()) if date else None,
+        "live_status": "is_live" if video.get("isLive") else None,
+    }))' 2>/dev/null
+}
+
+# Name and channel of a video, as JSON. $1: address   $2: id   $3: its playlist, if any
+_yt_x_link_info() {
+  local info
+  info="$(__fetch_video_oembed "$1")"
+  # Not given for some videos (private, or that cannot be embedded): from its
+  # playlist, which is already loaded, or from its page.
+  if ! printf '%s' "$info" | jq -e '.title' >/dev/null 2>&1; then
+    info=
+    [ -n "$3" ] && info="$(printf '%s' "$STATE_CURRENT_PLAYLIST_RESULTS" | jq -c --arg id "$2" \
+      'first(.entries[] | select(.id == $id)) | {title: (.yt_x_title // .title), author_name: .channel, author_url: .channel_url}' 2>/dev/null)"
+    [ -n "$info" ] || info="$(_yt_x_video_page "$1")"
+  fi
+  printf '%s' "${info:-{\}}"
+}
+
+# Returns 1 if $1 is not a YouTube link.
+_yt_x_open_link() {
+  local link id list start url info title
+  link="$1"
+  link="${link#http://}"
+  link="${link#https://}"
+  case "$link" in *[[:space:]]*) return 1 ;; esac
+  case "$link" in www.* | m.* | music.*) link="${link#*.}" ;; esac
+
+  case "$link" in
+  youtu.be/?*) id="${link#youtu.be/}" ;;
+  youtube.com/shorts/* | youtube.com/live/* | youtube.com/embed/*) id="${link#youtube.com/*/}" ;;
+  youtube.com/watch\?*) id="$(_yt_x_link_param "$link" v)" ;;
+  youtube.com/playlist\?*) ;;
+  youtube.com/@* | youtube.com/channel/* | youtube.com/c/* | youtube.com/user/*)
+    link="$(printf '%s\n' "$link" | sed -nE 's#^youtube\.com/(@[^/?&]+|[a-z]+/[^/?&]+).*#\1#p')"
+    [ -n "$link" ] || return 1
+    fetch_playlist "https://www.youtube.com/$link/videos"
+    _yt_x_remember_link "$1" "$STATE_CURRENT_PLAYLIST_TITLE"
+    menu_playlist_explorer
+    return 0
+    ;;
+  *) return 1 ;;
+  esac
+  list="$(_yt_x_link_param "$link" list)"
+
+  if [ -z "$id" ]; then
+    [ -n "$list" ] || return 1
+    fetch_playlist "https://www.youtube.com/playlist?list=$list"
+    _yt_x_remember_link "$1" "$STATE_CURRENT_PLAYLIST_TITLE"
+    menu_playlist_explorer
+    return 0
+  fi
+
+  id="$(printf '%s\n' "$id" | sed -nE 's/^([A-Za-z0-9_-]{11})([/?&#].*)?$/\1/p')"
+  if [ -z "$id" ]; then
+    ui_notify_error "That YouTube link is not complete"
+    return 0
+  fi
+  url="https://www.youtube.com/watch?v=$id"
+
+  if [ -n "$list" ]; then
+    fetch_playlist "$url&list=$list"
+    # Private or deleted playlist: just the video.
+    if ! printf '%s' "$STATE_CURRENT_PLAYLIST_RESULTS" | jq -e '.entries | length > 0' >/dev/null 2>&1; then
+      _state_pop
+      list=
+    fi
+  fi
+
+  info="$(_yt_x_link_info "$url" "$id" "$list")"
+  _yt_x_remember_link "$1" "$(printf '%s' "$info" | jq -r '.title // empty')"
+  start="$(_yt_x_link_param "$link" t)"
+  [ -n "$start" ] && [ -z "$list" ] && url="$url&t=$start"
+  STATE_CURRENT_VIDEO="$(printf '%s' "$info" | jq -c --arg id "$id" --arg url "$url" '{
+    id: $id, url: $url, title: (.title // $id), channel: .author_name, channel_url: .author_url,
+    thumbnails: [{url: "https://i.ytimg.com/vi/\($id)/hqdefault.jpg"}]}')"
+  STATE_CURRENT_VIDEO_URL="$url"
+  STATE_CURRENT_VIDEO_TITLE="$(printf '%s' "$STATE_CURRENT_VIDEO" | jq -r '.title')"
+  if [ -z "$list" ]; then
+    STATE_CURRENT_PLAYLIST_URL=
+    STATE_CURRENT_PLAYLIST_TITLE=
+    STATE_CURRENT_PLAYLIST_RESULTS="$(printf '%s' "$STATE_CURRENT_VIDEO" | jq -c '{entries: [.]}')"
+  fi
+  _state_push
+
+  menu_media_actions
+  if [ -n "$list" ]; then menu_playlist_explorer; fi
+  return 0
+}
+
+_yt_x_remember_search() {
+  [ "$CONFIG_ENABLE_SEARCH_HISTORY" = "true" ] || return 0
+  if [ -f "$CLI_SEARCH_HISTORY_FILE" ]; then
+    grep -v -x -F -e "$1" "$CLI_SEARCH_HISTORY_FILE" | tail -n 99 >"$CLI_SEARCH_HISTORY_FILE.tmp"
+    mv "$CLI_SEARCH_HISTORY_FILE.tmp" "$CLI_SEARCH_HISTORY_FILE"
+  fi
+  printf '%s\n' "$1" >>"$CLI_SEARCH_HISTORY_FILE"
+}
+
+# Same as yt-x's, plus the links.
+__menu_main_search() {
+  local term choice filters sp link
+  if [ -n "$CMD_INPUT" ]; then
+    term="$CMD_INPUT"
+    unset -v CMD_INPUT
+  else
+    if [ "$CONFIG_ENABLE_SEARCH_HISTORY" = "true" ] && [ -s "$CLI_SEARCH_HISTORY_FILE" ]; then
+      choice="$({
+        printf '%s\n' "$TXT_MENU_MAIN_NEW_SEARCH"
+        tail -n 10 "$CLI_SEARCH_HISTORY_FILE" | sed '1!G;h;$!d' # newest first
+      } | ui_launcher "$TXT_MENU_MAIN_SEARCH_OR_HISTORY_PROMPT")"
+      [ -z "$choice" ] && return
+      [ "$choice" = "$TXT_MENU_MAIN_NEW_SEARCH" ] || term="$choice"
+    fi
+    [ -n "$term" ] || term="$(ui_prompt "$TXT_MENU_MAIN_SEARCH_PROMPT" "$TXT_SEARCH_FILTER_HELP")"
+  fi
+  term="$(printf '%s\n' "$term" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+  [ -z "$term" ] && return
+  term="$(_search_expand_history_recall "$term")"
+
+  case "$term" in
+  "▶ "*) # a link from the history
+    link="$(NAME="$term" awk -F '\t' '$1 == ENVIRON["NAME"] { print $2; exit }' "$YT_X_LINKS_FILE" 2>/dev/null)"
+    term="${link:-${term#▶ }}"
+    ;;
+  esac
+  _yt_x_open_link "$term" && return
+  _yt_x_remember_search "$term"
+
+  filters="$(_search_apply_filters "$term")"
+  sp="$(printf '%s\n' "$filters" | sed -n '$p')"
+  term="$(printf '%s\n' "$filters" | sed '$d')"
+  fetch_playlist "results?search_query=$(printf '%s' "$term" | jq -Rr '@uri')&sp=$sp"
+  menu_playlist_explorer
+}
+
+# Same as yt-x's, plus the links.
+__menu_miscellaneous_clear_search_history() {
+  if ui_confirm "$TXT_MENU_MISC_CLEAR_SEARCH_HISTORY_PROMPT"; then
+    rm -f "$CLI_SEARCH_HISTORY_FILE" "$YT_X_LINKS_FILE"
+  fi
+}

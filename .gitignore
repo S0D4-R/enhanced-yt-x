@@ -1,0 +1,10 @@
+# Personal data of yt-x: account, history, tabs, queue
+my/
+config
+config.bak*
+*.bak-*
+cookies*
+*.sqlite*
+.env*
+*.bundle
+__pycache__/

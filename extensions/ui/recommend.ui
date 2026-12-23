@@ -1,0 +1,54 @@
+#!/usr/bin/env sh
+# "Recommended" in the menu of each video and "Mixes" in the main menu.
+# See recommend.py; recommend.lua has the same for the player (key "r").
+
+YT_X_TXT_RECOMMENDED="Recommended"
+YT_X_TXT_MIXES="Mixes"
+
+# These lists use a made-up address, so that yt-x treats them as any other.
+_fetch_media() {
+  local url playlist_start playlist_end custom_opts action
+  url="$1"
+  playlist_start="$2"
+  playlist_end="$3"
+  shift 3
+
+  case "$url" in
+  "$YT_X_QUEUE_URL")
+    _yt_x_queue_read | jq -c --argjson from "$playlist_start" --argjson to "$playlist_end" '.entries |= .[$from - 1:$to]'
+    return
+    ;;
+  https://yt-x.invalid/*)
+    if [ "$playlist_start" -gt 1 ]; then # there is only one page
+      printf '{"entries": []}'
+      return
+    fi
+    # shellcheck disable=SC2046
+    set -- $(printf '%s' "${url#https://yt-x.invalid/}" | tr '/' ' ')
+    action="$1"
+    shift
+    ui_load python3 -I "$CLI_EXTENSIONS_DIR/ui/recommend.py" "$action" "${CONFIG_BROWSER:--}" "$@"
+    return
+    ;;
+  esac
+
+  [ -n "$CONFIG_BROWSER" ] && custom_opts="--cookies-from-browser $CONFIG_BROWSER"
+  [ -n "$CONFIG_YT_DLP_OPTS" ] && custom_opts="$custom_opts $CONFIG_YT_DLP_OPTS"
+  # shellcheck disable=SC2086
+  __fetch_yt_dlp "$url" "$playlist_start" "$playlist_end" \
+    --extractor-args youtubetab:approximate_date $custom_opts "$@"
+}
+
+_yt_x_recommended() {
+  fetch_playlist "https://yt-x.invalid/related/$(printf '%s' "$STATE_CURRENT_VIDEO" | jq -r '.id')"
+  menu_playlist_explorer
+}
+
+# From the home page and from the last videos played.
+_yt_x_mixes() {
+  local recent
+  recent="$(jq -r '[.entries[]?.id | select(test("^[A-Za-z0-9_-]{11}$"))] | .[-4:] | reverse | join("/")' "$CLI_MY_RECENTS_FILE" 2>/dev/null)"
+  [ "$YT_X_INCOGNITO" = "1" ] && recent=
+  fetch_playlist "https://yt-x.invalid/mixes/$recent"
+  menu_playlist_explorer
+}

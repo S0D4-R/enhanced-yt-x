@@ -1,0 +1,180 @@
+#!/usr/bin/env sh
+# "Account" and "Incognito" in the main menu.
+# CONFIG_BROWSER="auto" in the config file looks for browsers with a YouTube
+# session and asks which one to use. The answer is kept in my/account.
+# Incognito (also: YT_X_INCOGNITO=1 yt-x): no account, nothing added to the history.
+
+YT_X_ACCOUNT_FILE="$CLI_MY_DIR/account"
+# It exists if what you watch here (80% or more) also goes to your YouTube history.
+YT_X_ACCOUNT_HISTORY_FILE="$CLI_MY_DIR/account-history"
+
+# Session to play with when a VPN is on, and its name in the second line.
+YT_X_VPN_ACCOUNT_FILE="$CLI_MY_DIR/vpn-account"
+YT_X_TXT_VPN_SAME="Same account as without VPN"
+. "$CLI_EXTENSIONS_DIR/ui/vpn.sh"
+
+YT_X_CONFIG_BROWSER="$CONFIG_BROWSER"
+
+_yt_x_load_account() {
+  if [ "$YT_X_INCOGNITO" = "1" ]; then
+    CONFIG_BROWSER=""
+    CONFIG_ENABLE_SEARCH_HISTORY="false"
+  elif [ -f "$YT_X_ACCOUNT_FILE" ]; then
+    CONFIG_BROWSER="$(cat "$YT_X_ACCOUNT_FILE")"
+  elif [ "$YT_X_CONFIG_BROWSER" = "auto" ]; then
+    CONFIG_BROWSER=""
+    YT_X_ASK_ACCOUNT=1 # asked in the main menu
+  else
+    CONFIG_BROWSER="$YT_X_CONFIG_BROWSER"
+  fi
+}
+
+# Asks for a browser session. $1: extra first option   $2: question
+# Sets YT_X_PICKED (for yt-dlp, empty for none) and YT_X_PICKED_LABEL.
+_yt_x_pick_session() {
+  local found choice line spec profile link
+  found="$(python3 -I "$CLI_EXTENSIONS_DIR/ui/accounts.py")"
+  choice="$(printf '%s\n%s\nNo account\n' "$1" "$(printf '%s' "$found" | cut -f1)" | sed '/^$/d' | ui_launcher "${2:-YouTube session to use}")"
+
+  case "$choice" in
+  "") return 1 ;;
+  "No account" | "$1") spec="" ;;
+  *)
+    line="$(printf '%s\n' "$found" | awk -F '\t' -v label="$choice" '$1 == label { print; exit }')"
+    spec="$(printf '%s' "$line" | cut -f2)"
+    profile="$(printf '%s' "$line" | cut -f3)"
+    # yt-x splits options on spaces, so reach those profiles through a link.
+    case "$profile" in
+    *" "*)
+      link="${XDG_DATA_HOME:-$HOME/.local/share}/yt-x-profiles/$(printf '%s' "$profile" | cksum | cut -d' ' -f1)"
+      mkdir -p "${link%/*}" && ln -sfn "$profile" "$link" && profile="$link"
+      ;;
+    esac
+    spec="${spec%%\{\}*}$profile${spec#*\{\}}"
+    ;;
+  esac
+  YT_X_PICKED="$spec"
+  YT_X_PICKED_LABEL="$choice"
+}
+
+_yt_x_choose_account() {
+  _yt_x_pick_session || return 1
+  (umask 077 && printf '%s\n' "$YT_X_PICKED" >"$YT_X_ACCOUNT_FILE")
+  YT_X_INCOGNITO=
+  CONFIG_BROWSER="$YT_X_PICKED"
+}
+
+_yt_x_vpn_choose() {
+  _yt_x_pick_session "$YT_X_TXT_VPN_SAME" "${1:-Session to play with when a VPN is on}" || return 1
+  [ "$YT_X_PICKED_LABEL" = "$YT_X_TXT_VPN_SAME" ] && YT_X_PICKED="same"
+  (umask 077 && printf '%s\n%s\n' "$YT_X_PICKED" "${YT_X_PICKED_LABEL% (used *}" >"$YT_X_VPN_ACCOUNT_FILE")
+}
+
+# Before playing: the first time there is a VPN, asks which session to use with it.
+_yt_x_vpn_ask() {
+  export YT_X_VPN_ACCOUNT=""
+  [ "$YT_X_INCOGNITO" = "1" ] && return 0
+  if ! [ -s "$YT_X_VPN_ACCOUNT_FILE" ] && [ -z "$YT_X_VPN_ASKED" ] && _yt_x_on_vpn; then
+    YT_X_VPN_ASKED=1 # Esc: not again until yt-x is opened again
+    _yt_x_vpn_choose "VPN detected. Session to play with"
+  fi
+  YT_X_VPN_ACCOUNT="$YT_X_VPN_ACCOUNT_FILE"
+}
+
+_yt_x_vpn_label() {
+  if [ -s "$YT_X_VPN_ACCOUNT_FILE" ]; then
+    printf 'VPN account: %s' "$(sed -n 2p "$YT_X_VPN_ACCOUNT_FILE")"
+  else
+    printf 'VPN account: ask'
+  fi
+}
+
+_yt_x_account_label() {
+  if [ "$YT_X_INCOGNITO" = "1" ]; then
+    printf 'Account: incognito'
+  elif [ -n "$CONFIG_BROWSER" ]; then
+    printf 'Account: on (change)'
+  else
+    printf 'Account: none (find session)'
+  fi
+}
+
+_yt_x_main_extra() {
+  case "$1" in
+  "$YT_X_TXT_MIXES")
+    _yt_x_mixes
+    return 0
+    ;;
+  "$YT_X_TXT_QUEUE")
+    _yt_x_queue_open
+    return 0
+    ;;
+  "$YT_X_TXT_TABS")
+    _yt_x_tabs_menu
+    return 0
+    ;;
+  "Theme: "*) _yt_x_theme_choose ;;
+  "Add to YouTube history: off") : >"$YT_X_ACCOUNT_HISTORY_FILE" ;;
+  "Add to YouTube history: on") rm -f "$YT_X_ACCOUNT_HISTORY_FILE" ;;
+  "Account: "*) _yt_x_choose_account ;;
+  "VPN account: "*) _yt_x_vpn_choose ;;
+  "Incognito: off")
+    YT_X_SEARCH_HISTORY_SAVED="$CONFIG_ENABLE_SEARCH_HISTORY"
+    YT_X_INCOGNITO=1
+    _yt_x_tab_forget
+    _yt_x_load_account
+    ;;
+  "Incognito: on")
+    YT_X_INCOGNITO=
+    CONFIG_ENABLE_SEARCH_HISTORY="${YT_X_SEARCH_HISTORY_SAVED:-true}"
+    _yt_x_load_account
+    ;;
+  *) return 1 ;;
+  esac
+  menu_main # show the menu again with the new labels
+}
+
+menu_main() {
+  local extra incognito history order last
+  _state_init
+  if [ "$YT_X_ASK_ACCOUNT" = "1" ] && [ "$YT_X_INCOGNITO" != "1" ]; then
+    YT_X_ASK_ACCOUNT=
+    _yt_x_choose_account
+  fi
+  if [ -z "$YT_X_STARTED" ]; then
+    YT_X_STARTED=1
+    _yt_x_tabs_start
+  fi
+  incognito=off
+  [ "$YT_X_INCOGNITO" = "1" ] && incognito=on
+  extra=" ${THEME_FZF_ICON_COLOR_ACCENT}󰀄${THEME_RESET}  $(_yt_x_account_label)
+ ${THEME_FZF_ICON_COLOR_ACCENT}󰗹${THEME_RESET}  Incognito: $incognito
+ ${THEME_FZF_ICON_COLOR_PRIMARY}${TXT_ICON_MENU_MEDIA_ACTIONS_MIX}${THEME_RESET}  $YT_X_TXT_MIXES"
+  extra="$extra
+ ${THEME_FZF_ICON_COLOR_PRIMARY}󰐑${THEME_RESET}  $YT_X_TXT_QUEUE"
+  order="1,2,18,19"
+  last=
+  if [ "$YT_X_INCOGNITO" != "1" ]; then
+    history=off
+    [ -f "$YT_X_ACCOUNT_HISTORY_FILE" ] && history=on
+    extra="$extra
+ ${THEME_FZF_ICON_COLOR_ACCENT}󰁯${THEME_RESET}  $YT_X_TXT_TABS"
+    extra="$extra
+ ${THEME_FZF_ICON_COLOR_ACCENT}󰖂${THEME_RESET}  $(_yt_x_vpn_label)"
+    order="$order,20"
+    last=",21"
+    if [ -n "$CONFIG_BROWSER" ]; then
+      extra="$extra
+ ${THEME_FZF_ICON_COLOR_ACCENT}󰋚${THEME_RESET}  Add to YouTube history: $history"
+      last=",21,22"
+    fi
+  fi
+  if [ -n "$YT_X_THEMES" ]; then # theme.ui may offer several
+    extra="$extra
+ ${THEME_FZF_ICON_COLOR_ACCENT}󰏘${THEME_RESET}  Theme: $(_yt_x_theme_name)"
+    last="$last,$((15 + $(printf '%s\n' "$extra" | wc -l)))"
+  fi
+  _menu_main "$order,3,4,5,6,7,8,9,10,11,12,13,16,17$last,14,15" "" "$extra" _yt_x_main_extra
+}
+
+_yt_x_load_account

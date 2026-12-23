@@ -1,0 +1,79 @@
+#!/usr/bin/env sh
+# Downloads with a choice of quality and of the cookies used for each one.
+
+export YT_X_DOWNLOAD_DIR="$CONFIG_DOWNLOAD_DIR"
+export YT_X_RESTRICTED="$CLI_MY_DIR/restricted.txt"
+
+# $1: video|audio (what to list)   $2: "all" for the whole playlist
+_yt_x_download() {
+  local label choice list error
+  export YT_X_YTDL_BROWSER="$CONFIG_BROWSER"
+  _yt_x_vpn_ask
+  YT_X_DL_COOKIES=""
+  label="none"
+  if [ "$2" = "all" ] && [ -n "$CONFIG_BROWSER" ]; then
+    YT_X_DL_COOKIES="$CONFIG_BROWSER" # the playlist itself may be private
+    label="current account"
+  elif [ -n "$CONFIG_BROWSER" ]; then
+    YT_X_DL_COOKIES="auto"
+    label="only if YouTube asks"
+  fi
+
+  while true; do
+    if [ "$2" = "all" ]; then
+      # Every item has its own qualities: these are upper limits.
+      list="$(printf 'Video  up to %sp\tv%s\n' 2160 2160 1440 1440 1080 1080 720 720 480 480 360 360
+        printf 'Audio  best quality\taudio\nAudio  MP3 (converted, plays anywhere)\tmp3\n')"
+    else
+      printf 'Checking qualities...\n'
+      error="$CLI_CURRENT_STATE_DIR/download.err"
+      list="$("$CLI_EXTENSIONS_DIR/ui/download.sh" formats "$YT_X_DL_COOKIES" "$STATE_CURRENT_VIDEO_URL" 2>"$error")" ||
+        ui_notify_error "$(grep '^ERROR' "$error" | tail -n 1)"
+    fi
+    [ "$1" = "audio" ] && list="$(printf '%s\n' "$list" | grep '^Audio')"
+
+    choice="$(printf '%s\nCookies: %s (change)\n' "$(printf '%s\n' "$list" | cut -f1)" "$label" |
+      sed '/^$/d' | ui_launcher "Download")"
+    case "$choice" in
+    "") return ;;
+    "Cookies: "*)
+      if _yt_x_pick_session "${CONFIG_BROWSER:+Only if YouTube asks}"; then
+        YT_X_DL_COOKIES="$YT_X_PICKED"
+        label="$YT_X_PICKED_LABEL"
+        if [ "$label" = "Only if YouTube asks" ]; then YT_X_DL_COOKIES="auto"; fi
+      fi
+      ;;
+    *) break ;;
+    esac
+  done
+  YT_X_DL_QUALITY="$(printf '%s\n' "$list" | awk -F '\t' -v label="$choice" '$1 == label { print $2; exit }')"
+
+  YT_X_DL_RESULT=
+  if [ "$2" = "all" ]; then
+    case "$YT_X_DL_QUALITY" in
+    v*) _download_playlist_video ;;
+    *) _download_playlist_audio ;;
+    esac
+  else
+    _download_media "$STATE_CURRENT_VIDEO_URL"
+  fi
+  case "$YT_X_DL_RESULT" in
+  "") ;; # cancelled
+  0) ui_notify "Downloaded to $CONFIG_DOWNLOAD_DIR" ;;
+  *) ui_notify_error "The download failed or some items are missing" ;;
+  esac
+}
+
+# Called by yt-x's own playlist functions too, which add the folder.
+_download_media() {
+  local url
+  url="$1"
+  shift
+  "$CLI_EXTENSIONS_DIR/ui/download.sh" get "$YT_X_DL_QUALITY" "$YT_X_DL_COOKIES" "$url" "$@"
+  YT_X_DL_RESULT=$?
+}
+
+__menu_media_actions_download() { _yt_x_download video; }
+__menu_media_actions_download_audio() { _yt_x_download audio; }
+__menu_media_actions_download_all() { _yt_x_download video all; }
+__menu_media_actions_download_all_audio() { _yt_x_download audio all; }

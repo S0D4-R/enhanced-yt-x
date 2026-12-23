@@ -1,0 +1,14 @@
+startgroup
+    animation_start user:yt-x-crt-on
+    animation_stop user:yt-x-crt-off
+    animation_toggle user:yt-x-crt
+    animation_step 0
+    var float BLOOM_STRENGTH = 0.07
+    shaders bloom
+endgroup
+
+startgroup
+    attach
+    animation_step 0
+    shaders yt-x-crt
+endgroup

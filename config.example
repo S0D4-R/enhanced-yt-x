@@ -1,0 +1,13 @@
+# >>> enhanced-yt-x
+# Added at the end of ~/.config/yt-x/config by install.sh. Anything set here wins.
+CONFIG_AUTOLOADED_EXTENSIONS="ui/theme.ui,ui/search-types.ui,ui/playback.ui,ui/account.ui,ui/download.ui,ui/links.ui,ui/recommend.ui,ui/queue.ui,ui/tabs.ui"
+CONFIG_PLAYER="mpv"
+CONFIG_CHECK_FOR_UPDATES="false" # the extensions follow one version of yt-x
+CONFIG_IMAGE_RENDERER="icat"
+YT_X_QUALITY="720" # preferred resolution
+CONFIG_MPV_ARGS="--fs=no --window-maximized=yes" # no spaces inside a value
+CONFIG_NO_OF_RECENT="200"
+# "auto": looks for browsers with a YouTube session and asks which one to use.
+# "": no account.
+CONFIG_BROWSER="auto"
+# <<< enhanced-yt-x

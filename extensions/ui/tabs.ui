@@ -1,0 +1,314 @@
+#!/usr/bin/env sh
+# Remembers what each tab had open, so that it can be reopened after closing yt-x.
+# Each tab keeps a folder in my/tabs: state.env (where it was), queue.json (what
+# it was playing), playing (at which point, see tabs.lua) and closed (when).
+# Nothing is kept in incognito.
+
+YT_X_TABS="$CLI_MY_DIR/tabs"
+YT_X_TAB_ID="${CLI_CURRENT_STATE_DIR##*/}" # <start time>-<process id>
+YT_X_TAB_DIR="$YT_X_TABS/$YT_X_TAB_ID"
+YT_X_TXT_TABS="Previous tabs"
+YT_X_TABS_MAX=20
+
+YT_X_REOPEN="$YT_X_TAB" # set when another tab opens this one
+unset -v YT_X_TAB
+
+# ---- What this tab has open
+
+_yt_x_tab_forget() {
+  rm -rf "$YT_X_TAB_DIR"
+}
+
+# What is open now, for the title of the kitty tab too.
+_yt_x_tab_name() {
+  case "$YT_X_SCREEN" in
+  video) printf '%s\n' "$STATE_CURRENT_VIDEO_TITLE" ;;
+  list) printf '%s\n' "$STATE_CURRENT_PLAYLIST_TITLE" ;;
+  playlists) printf '%s\n' "$STATE_CURRENT_PLAYLISTS_RESULTS_TITLE" ;;
+  channel) printf '%s\n' "$STATE_CURRENT_CHANNEL_TITLE" ;;
+  *) printf 'Channels\n' ;;
+  esac
+}
+
+_yt_x_tab_save() {
+  YT_X_TAB_NAME="$(_yt_x_tab_name)"
+  _yt_x_tab_title
+  [ "$YT_X_INCOGNITO" = "1" ] && return
+  [ "$YT_X_TAB_KEEP" = "1" ] && return
+  (umask 077 && mkdir -p "$YT_X_TAB_DIR") || return
+  rm -f "$YT_X_TAB_DIR/playing"
+  cp "$CLI_CURRENT_STATE_DIR/$STATE_CURRENT/state.env" "$YT_X_TAB_DIR/state.tmp" &&
+    mv "$YT_X_TAB_DIR/state.tmp" "$YT_X_TAB_DIR/state.env"
+  printf '%s\n' "$YT_X_TAB_NAME" >"$YT_X_TAB_DIR/title"
+}
+
+_yt_x_tab_closed() {
+  [ -f "$YT_X_TAB_DIR/state.env" ] && date +%s >"$YT_X_TAB_DIR/closed"
+}
+
+YT_X_STATE_VARS="STATE_CURRENT_CHANNEL_RESULTS STATE_CURRENT_CHANNEL_RESULTS_URL
+STATE_CURRENT_CHANNEL_RESULTS_START STATE_CURRENT_CHANNEL_RESULTS_END
+STATE_CURRENT_CHANNEL_URL STATE_CURRENT_CHANNEL_TITLE
+STATE_CURRENT_PLAYLISTS_RESULTS STATE_CURRENT_PLAYLISTS_RESULTS_URL STATE_CURRENT_PLAYLISTS_RESULTS_TITLE
+STATE_CURRENT_PLAYLISTS_RESULTS_START STATE_CURRENT_PLAYLISTS_RESULTS_END
+STATE_CURRENT_PLAYLIST_RESULTS STATE_CURRENT_PLAYLIST_URL STATE_CURRENT_PLAYLIST_TITLE
+STATE_CURRENT_PLAYLIST_START STATE_CURRENT_PLAYLIST_END
+STATE_CURRENT_VIDEO STATE_CURRENT_VIDEO_URL STATE_CURRENT_VIDEO_TITLE YT_X_SCREEN"
+
+_yt_x_state_seen() {
+  YT_X_SEEN_VIDEO="$STATE_CURRENT_VIDEO"
+  YT_X_SEEN_LIST="$STATE_CURRENT_PLAYLIST_RESULTS"
+  YT_X_SEEN_PLAYLISTS="$STATE_CURRENT_PLAYLISTS_RESULTS"
+  YT_X_SEEN_CHANNEL="$STATE_CURRENT_CHANNEL_URL"
+  YT_X_SEEN_CHANNELS="$STATE_CURRENT_CHANNEL_RESULTS"
+}
+
+# Same as yt-x's, plus which screen it is: the one whose data has just changed.
+_state_push() {
+  local var value
+  if [ "$STATE_CURRENT_VIDEO" != "$YT_X_SEEN_VIDEO" ]; then
+    YT_X_SCREEN=video
+  elif [ "$STATE_CURRENT_PLAYLIST_RESULTS" != "$YT_X_SEEN_LIST" ]; then
+    YT_X_SCREEN=list
+  elif [ "$STATE_CURRENT_PLAYLISTS_RESULTS" != "$YT_X_SEEN_PLAYLISTS" ]; then
+    YT_X_SCREEN=playlists
+  elif [ "$STATE_CURRENT_CHANNEL_URL" != "$YT_X_SEEN_CHANNEL" ]; then
+    YT_X_SCREEN=channel
+  elif [ "$STATE_CURRENT_CHANNEL_RESULTS" != "$YT_X_SEEN_CHANNELS" ]; then
+    YT_X_SCREEN=channels
+  fi
+  _yt_x_state_seen
+
+  STATE_CURRENT="$((STATE_CURRENT + 1))"
+  mkdir -p "$CLI_CURRENT_STATE_DIR/$STATE_CURRENT"
+  for var in $YT_X_STATE_VARS; do
+    eval "value=\$$var"
+    printf "%s='%s'\n" "$var" "$(printf '%s' "$value" | sed "s/'/'\\\\''/g")"
+  done >"$CLI_CURRENT_STATE_DIR/$STATE_CURRENT/state.env"
+  _yt_x_tab_save
+}
+
+# Same as yt-x's, but going back to the main menu leaves nothing open.
+_state_pop() {
+  local count
+  count="${1:-1}"
+  [ "$count" -le 0 ] && return
+
+  while [ "$count" -gt 0 ]; do
+    __state_clean_prev
+    STATE_CURRENT="$((STATE_CURRENT - 1))"
+    count=$((count - 1))
+  done
+
+  if [ "$STATE_CURRENT" -lt 1 ]; then
+    _state_init
+    _yt_x_state_seen
+    YT_X_TAB_NAME=
+    _yt_x_tab_title
+    _yt_x_tab_forget
+    return 0
+  fi
+  # shellcheck disable=SC1090
+  . "$CLI_CURRENT_STATE_DIR/$STATE_CURRENT/state.env" || ui_notify_critical "$TXT_STATE_MALFORMED_CURRENT"
+  _yt_x_state_seen
+  _yt_x_tab_save
+}
+
+# A reopened tab does not have the pages before the one it was showing.
+__menu_playlist_explorer_previous() {
+  if [ "$STATE_CURRENT" -gt 1 ] || [ "$STATE_CURRENT_PLAYLIST_START" -le "$CONFIG_PER_PAGE" ]; then
+    [ "$STATE_CURRENT" -gt 1 ] && fetch_playlist_prev
+    return 0
+  fi
+  STATE_CURRENT_PLAYLIST_END="$((STATE_CURRENT_PLAYLIST_START - 1))"
+  STATE_CURRENT_PLAYLIST_START="$((STATE_CURRENT_PLAYLIST_START - CONFIG_PER_PAGE))"
+  _fetch_playlist "$STATE_CURRENT_PLAYLIST_URL"
+  _state_push
+}
+
+# ---- Tabs that were closed
+
+# $1: <start time>-<process id>
+_yt_x_tab_alive() {
+  ps -o args= -p "${1##*-}" 2>/dev/null | grep -q 'yt-x'
+}
+
+# Closed tabs, one per line: <1 if it was open when yt-x closed, else 0> <id>
+_yt_x_tabs_closed() {
+  local dir id
+  for dir in "$YT_X_TABS"/*/; do
+    dir="${dir%/}"
+    id="${dir##*/}"
+    [ -f "$dir/state.env" ] || continue
+    [ "$id" = "$YT_X_TAB_ID" ] && continue
+    if ! [ -s "$dir/closed" ]; then # still open, or the computer went off
+      _yt_x_tab_alive "$id" && continue
+      date +%s >"$dir/closed"
+    fi
+    printf '%s %s\n' "$(cat "$dir/closed")" "$id"
+  done | sort -k1,1nr | awk '
+    NR == 1 { last = $1 }
+    { print ($1 >= last - 10 ? 1 : 0), $2 }' | sort -k1,1nr -k2,2
+}
+
+_yt_x_time() {
+  awk -v s="${1:-0}" 'BEGIN { s = int(s); if (s >= 3600) printf "%d:%02d:%02d", s / 3600, s % 3600 / 60, s % 60; else printf "%d:%02d", s / 60, s % 60 }'
+}
+
+# $1: folder of the tab
+_yt_x_tab_label() {
+  if [ -s "$1/playing" ] && jq -e . "$1/playing" >/dev/null 2>&1; then
+    printf '%s · %s' "$(jq -r '.title' "$1/playing")" "$(_yt_x_time "$(jq -r '.pos' "$1/playing")")"
+  else
+    cat "$1/title" 2>/dev/null
+  fi | tr '\n\t' '  ' | tr -s ' '
+}
+
+# Opens the closed tab $1 in this one.
+_yt_x_tab_reopen() {
+  local video url title
+  [ -f "$YT_X_TABS/$1/state.env" ] || return 1
+  _yt_x_tab_forget
+  mv "$YT_X_TABS/$1" "$YT_X_TAB_DIR" 2>/dev/null || return 1 # another tab took it
+  rm -f "$YT_X_TAB_DIR/closed" "$YT_X_TAB_DIR/asked"
+
+  # shellcheck disable=SC1091
+  . "$YT_X_TAB_DIR/state.env" || return 1
+  YT_X_TAB_KEEP=1
+  if [ "$YT_X_SCREEN" = "video" ]; then
+    if [ -n "$STATE_CURRENT_PLAYLIST_URL" ]; then # its list goes below
+      video="$STATE_CURRENT_VIDEO"
+      url="$STATE_CURRENT_VIDEO_URL"
+      title="$STATE_CURRENT_VIDEO_TITLE"
+      STATE_CURRENT_VIDEO=
+      STATE_CURRENT_VIDEO_URL=
+      STATE_CURRENT_VIDEO_TITLE=
+      YT_X_SCREEN=list
+      _yt_x_state_seen
+      _state_push
+      STATE_CURRENT_VIDEO="$video"
+      STATE_CURRENT_VIDEO_URL="$url"
+      STATE_CURRENT_VIDEO_TITLE="$title"
+      YT_X_SCREEN=video
+    fi
+  fi
+  _yt_x_state_seen
+  _state_push
+  YT_X_TAB_KEEP=
+
+  case "$YT_X_SCREEN" in
+  video)
+    _yt_x_tab_resume
+    menu_media_actions
+    [ "$STATE_CURRENT" -gt 0 ] && menu_playlist_explorer
+    ;;
+  list) menu_playlist_explorer ;;
+  playlists) menu_playlists_explorer ;;
+  channel) menu_channel_actions ;;
+  channels) menu_channels_explorer ;;
+  esac
+  return 0
+}
+
+# It was playing something: offers to go on from the same point.
+_yt_x_tab_resume() {
+  local playing choice mode index pos YT_X_QUALITY
+  playing="$YT_X_TAB_DIR/playing"
+  [ -s "$playing" ] && [ -s "$YT_X_TAB_DIR/queue.json" ] || return 0
+  mode="$(jq -r '.mode' "$playing" 2>/dev/null)"
+  [ -n "$mode" ] || return 0
+  index="$(jq -r '.index' "$playing")"
+  pos="$(jq -r '.pos | floor' "$playing")"
+  YT_X_QUALITY="$(jq -r '.quality' "$playing")"
+  choice="$(printf 'Resume: %s\nOpen its menu\n' "$(_yt_x_tab_label "$YT_X_TAB_DIR")" | ui_launcher "This tab was playing")"
+  case "$choice" in
+  "Resume: "*) _yt_x_play_queue "$mode" "$index" "$pos" ;;
+  esac
+}
+
+# Opens a closed tab in a new kitty tab.
+_yt_x_tab_launch() {
+  [ -n "$KITTY_WINDOW_ID" ] &&
+    kitten @ launch --type=tab --keep-focus --env "YT_X_TAB=$1" yt-x >/dev/null 2>&1
+}
+
+_yt_x_tabs_menu() {
+  local tabs all count list choice id first failed
+  tabs="$(_yt_x_tabs_closed)"
+  if [ -z "$tabs" ]; then
+    ui_notify "There are no previous tabs"
+    return 0
+  fi
+  all="$(printf '%s\n' "$tabs" | sed -n 's/^1 //p')"
+  count="$(printf '%s\n' "$all" | wc -l)"
+  list="$(printf '%s\n' "$tabs" | {
+    n=0
+    while read -r last id; do
+      n=$((n + 1))
+      [ "$last" = 1 ] && last= || last=" (closed earlier)"
+      printf '%s. %s%s\n' "$n" "$(_yt_x_tab_label "$YT_X_TABS/$id")" "$last"
+    done
+  })"
+  choice="$({
+    [ "$count" -gt 1 ] && printf 'Reopen the last %s tabs\n' "$count"
+    printf '%s\nNot now\nForget them all\n' "$list"
+  } | ui_launcher "$YT_X_TXT_TABS")"
+
+  case "$choice" in
+  "Reopen the last "*)
+    first=
+    failed=
+    for id in $all; do
+      if [ -z "$first" ]; then
+        first="$id"
+      elif [ -n "$failed" ] || ! _yt_x_tab_launch "$id"; then
+        failed=1
+      fi
+    done
+    [ -n "$failed" ] && ui_notify_warning "New tabs could not be opened here: the others are still in \"$YT_X_TXT_TABS\""
+    _yt_x_tab_reopen "$first"
+    ;;
+  "Forget them all")
+    printf '%s\n' "$tabs" | while read -r _ id; do rm -rf "${YT_X_TABS:?}/${id:?}"; done
+    ;;
+  [0-9]*) _yt_x_tab_reopen "$(printf '%s\n' "$tabs" | sed -n "${choice%%.*}s/^. //p")" ;;
+  esac
+}
+
+# Runs once, before the first main menu.
+_yt_x_tabs_start() {
+  local id dir tabs
+  [ "$YT_X_INCOGNITO" = "1" ] && return
+  if [ "$YT_X_REOPEN" = "last" ]; then # CTRL-SHIFT-T
+    for id in $(_yt_x_tabs_closed | while read -r _ id; do
+      printf '%s %s\n' "$(cat "$YT_X_TABS/$id/closed")" "$id"
+    done | sort -rn | cut -d' ' -f2); do
+      _yt_x_tab_reopen "$id" && return
+    done
+    ui_notify "There are no previous tabs"
+    return
+  fi
+  if [ -n "$YT_X_REOPEN" ]; then
+    _yt_x_tab_reopen "$YT_X_REOPEN"
+    return
+  fi
+  [ -z "$CMD_MAIN_ACTION" ] || return # "yt-x --search ..." and similar
+  for dir in "$CLI_STATE_DIR"/*/; do # is yt-x open in another tab?
+    id="${dir%/}"
+    id="${id##*/}"
+    [ "$id" != "$YT_X_TAB_ID" ] && _yt_x_tab_alive "$id" && return
+  done
+  tabs="$(_yt_x_tabs_closed)"
+  printf '%s\n' "$tabs" | tail -n "+$((YT_X_TABS_MAX + 1))" | while read -r _ id; do
+    rm -rf "${YT_X_TABS:?}/${id:?}"
+  done
+  id="$(printf '%s\n' "$tabs" | sed -n '1s/^. //p')"
+  [ -n "$id" ] && ! [ -f "$YT_X_TABS/$id/asked" ] || return 0
+  : >"$YT_X_TABS/$id/asked"
+  _yt_x_tabs_menu
+}
+
+# Closing the kitty tab, or the whole window, ends yt-x with one of these signals.
+trap '_yt_x_kitty_var ""; _yt_x_tab_closed; _app_runtime_clean_up' EXIT
+trap '_yt_x_kitty_var ""; _app_runtime_clean_up' INT
+trap 'exit 1' HUP TERM

@@ -1,0 +1,166 @@
+#!/usr/bin/env sh
+# Mixed search results (videos + playlists + channels), labelled like the website.
+# Overrides yt-x functions; selecting a playlist or channel opens it.
+
+# Default search has no type filter. ":video", ":newest", etc. still work.
+_search_apply_filters() {
+  local term orig sp word
+  term="$1"
+  orig="$1"
+  sp="CAA%253D" # sort by relevance, any type
+
+  word="${term%% *}"
+  case "$word" in
+  :?*)
+    if _parse_search_filter "${word#:}" >/dev/null 2>&1; then
+      sp="$(_parse_search_filter "${word#:}")"
+      term="${term#"$word"}"
+      term="${term# }"
+    fi
+    ;;
+  *)
+    word="${term##* }"
+    case "$word" in
+    :?*)
+      if _parse_search_filter "${word#:}" >/dev/null 2>&1; then
+        sp="$(_parse_search_filter "${word#:}")"
+        term="${term% *}"
+      fi
+      ;;
+    esac
+    ;;
+  esac
+
+  [ -z "$term" ] && term="$orig" && sp="CAA%253D"
+  printf '%s\n%s\n' "$term" "$sp"
+}
+
+_fetch_playlist() {
+  local url
+  local custom_opts
+  url="$1"
+  shift
+  custom_opts="$*"
+
+  # shellcheck disable=SC2086
+  STATE_CURRENT_PLAYLIST_RESULTS="$(
+    _fetch_media "$url" "$STATE_CURRENT_PLAYLIST_START" "$STATE_CURRENT_PLAYLIST_END" $custom_opts |
+      jq '
+        def kind:
+          (.url // "") as $u
+          | if ($u | test("[?&]list=RD")) then "Mix"
+            elif ($u | test("[?&]list=")) then "Playlist"
+            elif ($u | test("youtube\\.com/(channel/|c/|user/|@)")) then "Channel"
+            elif ($u | test("/shorts/")) then "Short"
+            else "Video" end;
+        def tag: "[\(.)]" + (" " * (11 - length - 2));
+        (any(.entries[]; kind == "Playlist" or kind == "Channel" or kind == "Mix")) as $mixed
+        | .entries |= (to_entries | map(
+            (.key + 1 | tostring | if length < 2 then "0" + . else . end) as $n
+            | .value
+            | .yt_x_kind = kind
+            | .yt_x_title = (.title // "")
+            | .yt_x_prefix = [$n + " ", (if $mixed then (kind | tag) else "" end)]
+            | .title = (.yt_x_prefix | add) + .yt_x_title
+          ))'
+  )"
+
+  STATE_CURRENT_PLAYLIST_URL="$url"
+  STATE_CURRENT_PLAYLIST_TITLE="$(printf '%s' "$STATE_CURRENT_PLAYLIST_RESULTS" | jq '.title' -r)"
+}
+
+__menu_playlist_explorer() {
+  local title
+  local id
+  local entry
+  local url
+
+  title="$1"
+  id=$(printf "%s" "$title" | sed -E 's/^0*([0-9]+) .*/\1/')
+  entry="$(
+    printf '%s' "$STATE_CURRENT_PLAYLIST_RESULTS" |
+      jq --argjson id "$((id - 1))" '.entries[$id]
+        | .title = .yt_x_prefix[0] + .yt_x_title'
+  )"
+  url="$(printf '%s' "$entry" | jq '.url' -r)"
+
+  case "$(printf '%s' "$entry" | jq '.yt_x_kind // "Video"' -r)" in
+  Playlist | Mix)
+    fetch_playlist "$url"
+    menu_playlist_explorer
+    return
+    ;;
+  Channel)
+    fetch_playlist "$url/videos"
+    menu_playlist_explorer
+    return
+    ;;
+  esac
+
+  STATE_CURRENT_VIDEO="$entry"
+  STATE_CURRENT_VIDEO_URL="$url"
+  STATE_CURRENT_VIDEO_TITLE="$(printf '%s' "$entry" | jq '.title' -r | sed -E 's/^[0-9]+ //')"
+  _state_push
+
+  menu_media_actions
+}
+
+# Marks each video: "✓" watched (80% or more), "◐" started. See history.lua.
+_yt_x_mark_watched() {
+  local seen started marked
+  seen="$CLI_MY_DIR/watched.txt"
+  started="$CLI_MY_RECENTS_FILE"
+  [ -f "$seen" ] || seen=/dev/null
+  [ -f "$started" ] || started=/dev/null
+  marked="$(
+    printf '%s' "$STATE_CURRENT_PLAYLIST_RESULTS" | jq -c --rawfile seen "$seen" --slurpfile started "$started" '
+      ($seen | split("\n") | map({(.): true}) | add // {}) as $s
+      | ([$started[].entries[]? | {(.id // ""): true}] | add // {}) as $h
+      | .entries |= map(
+          if .yt_x_prefix then
+            (if .yt_x_kind == "Playlist" or .yt_x_kind == "Mix" or .yt_x_kind == "Channel" then "  "
+             elif $s[.id // ""] then "✓ " elif $h[.id // ""] then "◐ " else "  " end) as $m
+            | .title = .yt_x_prefix[0] + $m + .yt_x_prefix[1] + .yt_x_title
+          else . end)'
+  )"
+  [ -n "$marked" ] && STATE_CURRENT_PLAYLIST_RESULTS="$marked"
+}
+
+# Same as yt-x's, but the marks are refreshed every time the list is shown.
+_menu_playlist_explorer() {
+  local other_choices titles choice base_state
+  base_state="$STATE_CURRENT"
+  other_choices="\
+$TXT_MENU_MAIN_SEARCH
+$TXT_MENU_NEXT
+$TXT_MENU_PREVIOUS
+$TXT_MENU_BACK
+$TXT_MENU_EXIT"
+
+  while true; do
+    # The queue may have changed since it was opened.
+    [ "$STATE_CURRENT_PLAYLIST_URL" = "$YT_X_QUEUE_URL" ] && _fetch_playlist "$YT_X_QUEUE_URL"
+    _yt_x_mark_watched
+    titles=$(printf '%s\n' "$STATE_CURRENT_PLAYLIST_RESULTS" | jq '.entries[].title' -r)
+
+    if [ "$CMD_PLAYLIST_RESULTS_SKIP" = "true" ]; then
+      choice="$(printf '%s' "$titles" | head -n 1)"
+      unset -v CMD_PLAYLIST_RESULTS_SKIP
+    else
+      choice="$(
+        printf "%s\n%s\n" "$titles" "$other_choices" |
+          preview "$STATE_CURRENT_PLAYLIST_RESULTS" |
+          ui_launcher_with_preview "$TXT_MENU_PLAYLIST_EXPLORER_PROMPT"
+      )"
+    fi
+
+    case "$choice" in
+    "$TXT_MENU_MAIN_SEARCH") __menu_main_search ;;
+    "$TXT_MENU_NEXT") __menu_playlist_explorer_next ;;
+    "$TXT_MENU_PREVIOUS") __menu_playlist_explorer_previous ;;
+    "$TXT_MENU_BACK" | "") _state_pop "$((STATE_CURRENT - base_state + 1))" && break ;;
+    "$TXT_MENU_EXIT") _util_byebye ;;
+    *) __menu_playlist_explorer "$choice" ;;
+    esac
+  done
+}

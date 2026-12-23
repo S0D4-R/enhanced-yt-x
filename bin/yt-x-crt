@@ -1,0 +1,16 @@
+#!/bin/sh
+# Runs yt-x in this kitty window with a CRT filter. F2 turns it on/off.
+# yt-x-crt --incognito: without account or history.
+if [ "$1" = "--incognito" ]; then
+  shift
+  export YT_X_INCOGNITO=1
+fi
+crt() { kitten @ action "shader_event yt-x-crt-$1" >/dev/null 2>&1; }
+
+if [ -n "$KITTY_WINDOW_ID" ] && crt on; then
+  trap 'crt off' EXIT
+else
+  echo "No CRT filter here: open a new kitty window and try again." >&2
+  sleep 2
+fi
+yt-x "$@"

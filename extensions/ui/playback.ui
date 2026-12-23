@@ -1,0 +1,285 @@
+#!/usr/bin/env sh
+# - Watch/Listen inside a playlist continues with the next items.
+# - Every item played is added to the local history (see history.lua).
+# - "Copy Playlist URL" action, and a notice when a link is copied.
+
+TXT_MENU_MAIN_MY_RECENTS="Local History"
+YT_X_TXT_COPY_PLAYLIST="Copy Playlist URL"
+YT_X_TXT_QUALITY="Watch (choose quality)"
+: "${YT_X_QUALITY:=720}" # preferred video resolution, set it in the config file
+
+_yt_x_in_playlist() {
+  case "$STATE_CURRENT_PLAYLIST_URL" in
+  *results\?search_query=*) return 1 ;;
+  *[\?\&]list=*) return 0 ;;
+  *) return 1 ;;
+  esac
+}
+
+# $1: watch|listen   $2: "all" to start from the first item
+_yt_x_play() {
+  local mode scope id entries index full
+  mode="$1"
+  scope="$2"
+  id="$(printf '%s' "$STATE_CURRENT_VIDEO" | jq -r '.id')"
+
+  if [ "$scope" = "all" ] || _yt_x_in_playlist; then
+    entries="$(printf '%s' "$STATE_CURRENT_PLAYLIST_RESULTS" | jq -c '[.entries[]
+      | select(.yt_x_kind != "Playlist" and .yt_x_kind != "Mix" and .yt_x_kind != "Channel")
+      | .title = (.yt_x_title // (.title | sub("^[0-9]+ "; "")))]')"
+
+    # A full page means the playlist is probably longer: load more of it.
+    if _yt_x_in_playlist && [ "$(printf '%s' "$entries" | jq 'length')" -ge "$CONFIG_PER_PAGE" ]; then
+      case "$STATE_CURRENT_PLAYLIST_URL" in
+      *list=RD*) ;; # mixes change on every request
+      *)
+        full="$(_fetch_media "$STATE_CURRENT_PLAYLIST_URL" 1 "$((STATE_CURRENT_PLAYLIST_END + 200))" | jq -c '.entries')"
+        printf '%s' "$full" | jq -e --arg id "$id" 'any(.[]; .id == $id)' >/dev/null 2>&1 && entries="$full"
+        ;;
+      esac
+    fi
+  fi
+
+  # Not in a playlist (search, feed, history...): only this item.
+  if [ "$scope" != "all" ] && ! printf '%s' "$entries" | jq -e --arg id "$id" 'any(.[]; .id == $id)' >/dev/null 2>&1; then
+    entries="$(printf '%s' "$STATE_CURRENT_VIDEO" | jq -c '[.title = (.yt_x_title // (.title | sub("^[0-9]+ "; "")))]')"
+  fi
+
+  index=0
+  [ "$scope" = "all" ] || index="$(printf '%s' "$entries" | jq --arg id "$id" 'map(.id) | index($id) // 0')"
+
+  printf '%s' "$entries" >"$(_yt_x_queue_file)"
+  _yt_x_play_queue "$mode" "$index"
+}
+
+# In the folder of the tab, so that it can be resumed (see tabs.ui).
+_yt_x_queue_file() {
+  if [ "$YT_X_INCOGNITO" != "1" ] && [ -d "$YT_X_TAB_DIR" ]; then
+    printf '%s' "$YT_X_TAB_DIR/queue.json"
+  else
+    printf '%s' "$CLI_CURRENT_STATE_DIR/queue.json"
+  fi
+}
+
+# $1: watch|listen   $2: position in the queue   $3: second to start from
+_yt_x_play_queue() {
+  local mode index start queue m3u saved_args
+  mode="$1"
+  index="$2"
+  start="$3"
+  queue="$(_yt_x_queue_file)"
+  m3u="$CLI_CURRENT_STATE_DIR/queue.m3u8"
+  jq -r '"#EXTM3U", (.[] | "#EXTINF:-1,\(.title | gsub("[\r\n]"; " "))\n\(.url)")' "$queue" >"$m3u"
+
+  saved_args="$CONFIG_MPV_ARGS"
+  CONFIG_MPV_ARGS="$CONFIG_MPV_ARGS --playlist-start=$index"
+  CONFIG_MPV_ARGS="$CONFIG_MPV_ARGS --script=$CLI_EXTENSIONS_DIR/ui/quality.lua"
+  CONFIG_MPV_ARGS="$CONFIG_MPV_ARGS --script=$CLI_EXTENSIONS_DIR/ui/loop.lua"
+  CONFIG_MPV_ARGS="$CONFIG_MPV_ARGS --script=$CLI_EXTENSIONS_DIR/ui/keys.lua"
+  CONFIG_MPV_ARGS="$CONFIG_MPV_ARGS --script=$CLI_EXTENSIONS_DIR/ui/download.lua"
+  CONFIG_MPV_ARGS="$CONFIG_MPV_ARGS --script=$CLI_EXTENSIONS_DIR/ui/recommend.lua"
+  CONFIG_MPV_ARGS="$CONFIG_MPV_ARGS --script=$CLI_EXTENSIONS_DIR/ui/captions.lua"
+  CONFIG_MPV_ARGS="$CONFIG_MPV_ARGS --script=$CLI_EXTENSIONS_DIR/ui/sponsor.lua"
+  CONFIG_MPV_ARGS="$CONFIG_MPV_ARGS --script=$CLI_EXTENSIONS_DIR/ui/queue.lua --script-opts-append=queue-file=$(_yt_x_my_queue)"
+  [ "$STATE_CURRENT_PLAYLIST_URL" = "$YT_X_QUEUE_URL" ] && CONFIG_MPV_ARGS="$CONFIG_MPV_ARGS --script-opts-append=queue-live=yes"
+  CONFIG_MPV_ARGS="$CONFIG_MPV_ARGS --script-opts-append=download-dir=$CLI_EXTENSIONS_DIR/ui"
+  CONFIG_MPV_ARGS="$CONFIG_MPV_ARGS --script-opts-append=download-work=$CLI_CURRENT_STATE_DIR"
+  CONFIG_MPV_ARGS="$CONFIG_MPV_ARGS --ytdl-raw-options-append=format-sort=res:$YT_X_QUALITY"
+  CONFIG_MPV_ARGS="$CONFIG_MPV_ARGS --script=$CLI_EXTENSIONS_DIR/ui/prefetch.lua"
+  CONFIG_MPV_ARGS="$CONFIG_MPV_ARGS --script-opts-append=prefetch-helper=$CLI_EXTENSIONS_DIR/ui/ytdl-cache.sh"
+  CONFIG_MPV_ARGS="$CONFIG_MPV_ARGS --script-opts-append=ytdl_hook-ytdl_path=$CLI_EXTENSIONS_DIR/ui/ytdl-cache.sh"
+  export YT_X_YTDL_CACHE="$CLI_CURRENT_STATE_DIR/ytdl-cache"
+  export YT_X_YTDL_BROWSER="$CONFIG_BROWSER"
+  _yt_x_vpn_ask
+  export YT_X_RESTRICTED="$CLI_MY_DIR/restricted.txt"
+  if [ "$YT_X_INCOGNITO" = "1" ]; then
+    CONFIG_MPV_ARGS="$CONFIG_MPV_ARGS --save-position-on-quit=no"
+  else
+    CONFIG_MPV_ARGS="$CONFIG_MPV_ARGS --script=$CLI_EXTENSIONS_DIR/ui/history.lua"
+    CONFIG_MPV_ARGS="$CONFIG_MPV_ARGS --script-opts-append=history-queue=$queue"
+    CONFIG_MPV_ARGS="$CONFIG_MPV_ARGS --script-opts-append=history-file=$CLI_MY_RECENTS_FILE"
+    CONFIG_MPV_ARGS="$CONFIG_MPV_ARGS --script-opts-append=history-limit=$CONFIG_NO_OF_RECENT"
+    CONFIG_MPV_ARGS="$CONFIG_MPV_ARGS --script-opts-append=history-watched=$CLI_MY_DIR/watched.txt"
+    [ -f "$YT_X_ACCOUNT_HISTORY_FILE" ] && CONFIG_MPV_ARGS="$CONFIG_MPV_ARGS --script-opts-append=history-account=yes"
+    if [ -d "$YT_X_TAB_DIR" ]; then
+      CONFIG_MPV_ARGS="$CONFIG_MPV_ARGS --script=$CLI_EXTENSIONS_DIR/ui/tabs.lua"
+      CONFIG_MPV_ARGS="$CONFIG_MPV_ARGS --script-opts-append=tab-file=$YT_X_TAB_DIR/playing"
+      CONFIG_MPV_ARGS="$CONFIG_MPV_ARGS --script-opts-append=tab-mode=$mode"
+      CONFIG_MPV_ARGS="$CONFIG_MPV_ARGS --script-opts-append=tab-quality=$YT_X_QUALITY"
+      CONFIG_MPV_ARGS="$CONFIG_MPV_ARGS --script-opts-append=tab-start=${start:-0}"
+    fi
+  fi
+  if [ "$mode" = "listen" ]; then
+    # The "now playing" screen replaces mpv's technical messages.
+    CONFIG_MPV_ARGS="$CONFIG_MPV_ARGS --script=$CLI_EXTENSIONS_DIR/ui/nowplaying.lua --msg-level=cplayer=warn,ao=warn"
+  fi
+  printf '%s\n' "? all keys | a add to queue | Q my queue | p to YouTube playlist | h like | w watched | F4 quality | s subtitles | y lyrics | d download | r recommended | c chapters | n go to minute | z sleep | left/right 10s | up/down volume | space pause | q quit"
+  play "$m3u" "$mode"
+  [ -d "$YT_X_TAB_DIR" ] && rm -f "$YT_X_TAB_DIR/playing"
+  _yt_x_tab_title
+  CONFIG_MPV_ARGS="$saved_args"
+}
+
+__menu_media_actions_watch() {
+  printf "${THEME_PLAYER_START}$TXT_PLAYER_START_WATCHING:${THEME_RESET} %s\n" "$STATE_CURRENT_VIDEO_TITLE"
+  _yt_x_play watch
+}
+
+__menu_media_actions_listen() {
+  printf "${THEME_PLAYER_START}$TXT_PLAYER_START_LISTENING:${THEME_RESET} %s\n" "$STATE_CURRENT_VIDEO_TITLE"
+  _yt_x_play listen
+}
+
+__menu_media_actions_watch_all() {
+  printf "${THEME_PLAYER_START}$TXT_PLAYER_START_WATCHING:${THEME_RESET} %s\n" "$STATE_CURRENT_PLAYLIST_TITLE"
+  _yt_x_play watch all
+}
+
+__menu_media_actions_listen_all() {
+  printf "${THEME_PLAYER_START}$TXT_PLAYER_START_LISTENING:${THEME_RESET} %s\n" "$STATE_CURRENT_PLAYLIST_TITLE"
+  _yt_x_play listen all
+}
+
+_yt_x_copy() {
+  if _util_clipboard_copy "$1"; then
+    ui_notify "Copied: $1"
+  else
+    ui_notify_error "$TXT_MENU_MEDIA_ACTIONS_COPY_VIDEO_URL_ERROR"
+  fi
+}
+
+__menu_media_actions_copy_video_url() {
+  _yt_x_copy "$STATE_CURRENT_VIDEO_URL"
+}
+
+_yt_x_watch_quality() {
+  local choice YT_X_QUALITY
+  choice="$(printf '%s\n' 2160p 1440p 1080p 720p 480p 360p | ui_launcher "Quality")"
+  [ -z "$choice" ] && return 0
+  YT_X_QUALITY="${choice%p}"
+  __menu_media_actions_watch
+}
+
+_yt_x_extra_actions() {
+  case "$1" in
+  "$YT_X_TXT_QUALITY") _yt_x_watch_quality ;;
+  "$TXT_MENU_MAIN_SEARCH") __menu_main_search ;;
+  "$YT_X_TXT_RECOMMENDED") _yt_x_recommended ;;
+  "$YT_X_TXT_QUEUE_ADD") _yt_x_queue_add ;;
+  "$YT_X_TXT_QUEUE_REMOVE") _yt_x_queue_remove ;;
+  "$YT_X_TXT_QUEUE_CLEAR") _yt_x_queue_clear ;;
+  "$YT_X_TXT_COPY_PLAYLIST") _yt_x_copy "$STATE_CURRENT_PLAYLIST_URL" ;;
+  *) return 1 ;;
+  esac
+  return 0
+}
+
+menu_media_actions() {
+  local extra order
+  # Position of each action: 1-22 are yt-x's own, 23+ are the ones added here.
+  extra=" ${THEME_FZF_ICON_COLOR_PRIMARY}${TXT_ICON_MENU_MEDIA_ACTIONS_WATCH}${THEME_RESET}  $YT_X_TXT_QUALITY
+ ${THEME_FZF_ICON_COLOR_ACCENT}${TXT_ICON_MENU_MAIN_SEARCH}${THEME_RESET}  $TXT_MENU_MAIN_SEARCH
+ ${THEME_FZF_ICON_COLOR_ACCENT}${TXT_ICON_MENU_MAIN_FEED}${THEME_RESET}  $YT_X_TXT_RECOMMENDED"
+  if [ "$STATE_CURRENT_PLAYLIST_URL" = "$YT_X_QUEUE_URL" ]; then
+    extra="$extra
+ ${THEME_FZF_ICON_COLOR_ACCENT}󰐑${THEME_RESET}  $YT_X_TXT_QUEUE_REMOVE
+ ${THEME_FZF_ICON_COLOR_ACCENT}󰐑${THEME_RESET}  $YT_X_TXT_QUEUE_CLEAR"
+    order="1,23,2,3,4,26,27,25,24,5,6,7,8,9,10,11,12,13,14,15,16,17"
+  else
+    extra="$extra
+ ${THEME_FZF_ICON_COLOR_ACCENT}󰐑${THEME_RESET}  $YT_X_TXT_QUEUE_ADD"
+    order="1,23,2,3,4,26,25,24,5,6,7,8,9,10,11,12,13,14,15,16,17"
+  fi
+  if _yt_x_in_playlist && [ "$STATE_CURRENT_PLAYLIST_URL" != "$YT_X_QUEUE_URL" ]; then
+    extra="$extra
+ ${THEME_FZF_ICON_COLOR_PRIMARY}${TXT_ICON_MENU_MEDIA_ACTIONS_COPY}${THEME_RESET}  $YT_X_TXT_COPY_PLAYLIST"
+    order="$order,27"
+  fi
+  _menu_media_actions "$order,18,19,20,21,22" "" "$extra" _yt_x_extra_actions
+}
+
+_yt_x_preview_script() { # of the item $1, made by yt-x
+  __preview_fzf_generate_script_for_item "$1"
+  printf '%s/%s.sh' "$CLI_PREVIEW_SCRIPTS_DIR" "$(printf '%s' "$1" | jq -r '.title' | tr -d '\n' | _util_generate_hash)"
+}
+
+# The menu of a video shows its picture and details, like the lists. Puts before
+# each action of the menu the script that shows them. What is not known yet (after
+# pasting a link, for example) is looked for meanwhile, and appears when it arrives.
+_yt_x_video_preview() {
+  local item id url image details script ready first
+  item="$(printf '%s' "$STATE_CURRENT_VIDEO" | jq -c '.title = (.yt_x_title // (.title // "" | sub("^[0-9]+ "; "")))')"
+  id="$(printf '%s' "$item" | jq -r '.id // "" | gsub("[^A-Za-z0-9_-]"; "")')"
+  url="$(printf '%s' "$item" | jq -r '.thumbnails[-1].url // "" | sub("^//"; "https://")')"
+  image="$CLI_PREVIEW_IMGS_DIR/$(printf '%s' "$url" | _util_generate_hash).jpg"
+  details="$CLI_PREVIEW_DIR/details-$id.json"
+  script="$CLI_CURRENT_STATE_DIR/video-preview.sh"
+  ready="$CLI_CURRENT_STATE_DIR/video-preview-$id"
+  rm -f "$ready"
+
+  if ! printf '%s' "$item" | jq -e '.view_count == null and .description == null' >/dev/null; then
+    details=
+  elif [ -s "$details" ]; then
+    item="$(_yt_x_with_details "$item" "$details")"
+    details=
+  fi
+
+  __preview_fzf_create_shared_script
+  first="$(_yt_x_preview_script "$item")"
+  if [ -z "$details" ] && { [ -s "$image" ] || [ -z "$url" ]; }; then
+    printf '. "%s"\n' "$first" >"$script"
+  else
+    (
+      if [ -n "$url" ] && ! [ -s "$image" ]; then
+        # hqdefault has black bars; the wide one does not always exist.
+        case "$url" in *hqdefault.jpg) curl -sfL --max-time 15 -o "$image.$$" "${url%hqdefault.jpg}hq720.jpg" ;; esac
+        [ -s "$image.$$" ] || curl -sfL --max-time 15 -o "$image.$$" "$url"
+        mv "$image.$$" "$image"
+      fi &
+      if [ -n "$details" ]; then
+        _yt_x_video_page "https://www.youtube.com/watch?v=$id" >"$details.$$"
+        if [ -s "$details.$$" ]; then mv "$details.$$" "$details"; else rm -f "$details.$$"; fi
+        [ -s "$details" ] && item="$(_yt_x_with_details "$item" "$details")"
+      fi
+      wait
+      # Another title, so that it does not write over the one being shown.
+      _yt_x_preview_script "$(printf '%s' "$item" | jq -c '.title += " "')" >"$ready.tmp"
+      mv "$ready.tmp" "$ready"
+    ) >/dev/null 2>&1 </dev/null &
+    cat >"$script" <<EOF
+if ! [ -s "$ready" ]; then
+  . "$first"
+  tries=0
+  while ! [ -s "$ready" ] && [ \$tries -lt 100 ]; do
+    sleep 0.2
+    tries=\$((tries + 1))
+  done
+  [ -s "$ready" ] || exit 0
+  printf '\\033[2J' # fzf empties the panel
+fi
+. "\$(cat "$ready")"
+EOF
+  fi
+  sed "s#^#$script|#"
+}
+
+_yt_x_with_details() { # item, file
+  printf '%s' "$1" | jq -c --slurpfile d "$2" '($d[0] // {}) as $d
+    | .channel //= $d.author_name | .duration //= $d.duration | .view_count //= $d.view_count
+    | .description //= $d.description | .live_status //= $d.live_status
+    | if .timestamp then . else .upload_date //= $d.upload_date end'
+}
+
+# kitty: name the tab and tell kitty that yt-x is running here, which enables
+# CTRL-T (new yt-x tab) and F2 (CRT filter). See ~/.config/kitty/yt-x-crt.conf.
+_yt_x_tab_title() {
+  [ -n "$KITTY_WINDOW_ID" ] && printf '\033]2;%s\007' "$(printf '%s' "${YT_X_TAB_NAME:-YT-X}" | tr -d '[:cntrl:]')" >/dev/tty 2>/dev/null
+}
+
+_yt_x_kitty_var() {
+  [ -n "$KITTY_WINDOW_ID" ] && printf '\033]1337;SetUserVar=yt_x=%s\007' "$1" >/dev/tty 2>/dev/null
+}
+
+_yt_x_kitty_var MQ== # "1" in base64
+_yt_x_tab_title
+trap '_yt_x_kitty_var ""; _app_runtime_clean_up' EXIT INT TERM

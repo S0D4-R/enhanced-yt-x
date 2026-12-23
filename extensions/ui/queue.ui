@@ -1,0 +1,113 @@
+#!/usr/bin/env sh
+# "Queue": your own list, filled with "Add to Queue" from any video. It is kept
+# until you clear it. If it is playing in another tab, what you add goes in too
+# (see queue.lua).
+
+YT_X_TXT_QUEUE="Queue"
+YT_X_TXT_QUEUE_ADD="Add to Queue"
+YT_X_TXT_QUEUE_REMOVE="Remove from Queue"
+YT_X_TXT_QUEUE_CLEAR="Clear Queue"
+YT_X_QUEUE_URL="https://yt-x.invalid/queue?list=queue" # "list=": plays as a playlist
+
+# yt-x's own notices stop everything for 5 seconds.
+_yt_x_note() {
+  printf '%s\n' "$1" >&2
+  sleep 1
+}
+
+_yt_x_my_queue() {
+  if [ "$YT_X_INCOGNITO" = "1" ]; then
+    printf '%s' "$CLI_CURRENT_STATE_DIR/my-queue.json"
+  else
+    printf '%s' "$CLI_MY_DIR/queue.json"
+  fi
+}
+
+_yt_x_queue_read() {
+  jq -c . "$(_yt_x_my_queue)" 2>/dev/null || printf '{"title":"Queue","entries":[]}'
+}
+
+# Changes the queue with the jq filter $1; $v is the current video.
+_yt_x_queue_edit() {
+  local file new
+  file="$(_yt_x_my_queue)"
+  if [ -s "$file" ] && ! jq -e . "$file" >/dev/null 2>&1; then
+    ui_notify_error "Unreadable queue, leaving it untouched: $file"
+    return 1
+  fi
+  new="$(_yt_x_queue_read | jq -c --argjson v "$STATE_CURRENT_VIDEO" "$1")" || return 1
+  (umask 077 && printf '%s\n' "$new" >"$file.$$") && mv "$file.$$" "$file"
+}
+
+_yt_x_queue_add() {
+  if _yt_x_queue_read | jq -e --argjson v "$STATE_CURRENT_VIDEO" 'any(.entries[]; .url == $v.url)' >/dev/null; then
+    _yt_x_note "Already in the queue"
+    return
+  fi
+  # shellcheck disable=SC2016
+  _yt_x_queue_edit '.entries += [$v | .title = (.yt_x_title // (.title | sub("^[0-9]+ "; ""))) | del(.yt_x_title, .yt_x_prefix, .yt_x_kind)]' &&
+    _yt_x_note "Added to the queue ($(_yt_x_queue_read | jq '.entries | length'))"
+}
+
+_yt_x_queue_remove() {
+  # shellcheck disable=SC2016
+  _yt_x_queue_edit '.entries |= map(select(.url != $v.url))' && _yt_x_note "Removed from the queue"
+}
+
+_yt_x_queue_clear() {
+  ui_confirm "Remove everything from the queue?" || return 0
+  rm -f "$(_yt_x_my_queue)"
+  _yt_x_note "The queue is empty"
+}
+
+_yt_x_queue_open() {
+  if ! _yt_x_queue_read | jq -e '.entries | length > 0' >/dev/null; then
+    _yt_x_note "The queue is empty: use \"$YT_X_TXT_QUEUE_ADD\" in the menu of a video"
+    return
+  fi
+  fetch_playlist "$YT_X_QUEUE_URL"
+  menu_playlist_explorer
+}
+
+# ---- "MY QUEUE" button at the bottom of every menu (click or CTRL-Q)
+
+_yt_x_launcher() {
+  local input choice count
+  input="$(cat)"
+  while true; do
+    count="$(_yt_x_queue_read | jq '.entries | length')"
+    choice="$(
+      if [ "$CONFIG_LAUNCHER" = "fzf" ] && [ -z "$YT_X_IN_QUEUE" ]; then
+        export FZF_DEFAULT_OPTS="$CONFIG_FZF_OPTS
+        --footer='[ MY QUEUE: $count ]  click or CTRL-Q'
+        --bind='ctrl-q:become(echo yt-x:queue),click-footer:become(echo yt-x:queue)'"
+      fi
+      printf '%s\n' "$input" | "$@"
+    )"
+    [ "$choice" = "yt-x:queue" ] || break
+    # yt-x calls the menus as "$(menu)": this runs in a copy of the shell, so
+    # whatever is done in the queue does not disturb where the menu was.
+    if (
+      YT_X_IN_QUEUE=1
+      _yt_x_queue_open
+      exit 99
+    ) </dev/tty >/dev/tty 2>&1; then
+      kill -TERM $$ # "Exit" was chosen there
+      exit
+    fi
+  done
+  printf '%s\n' "$choice"
+}
+
+ui_launcher() {
+  if [ "$1" = "$TXT_MENU_PLAYLIST_PROMPT_ACTION" ] && [ "$CONFIG_LAUNCHER" = "fzf" ] &&
+    [ "$CONFIG_ENABLE_PREVIEW" = "true" ] && [ -n "$STATE_CURRENT_VIDEO" ]; then
+    _yt_x_video_preview | _yt_x_launcher _ui_launcher_with_preview "$@" # see playback.ui
+    return
+  fi
+  _yt_x_launcher _ui_launcher "$@"
+}
+
+ui_launcher_with_preview() {
+  _yt_x_launcher _ui_launcher_with_preview "$@"
+}
