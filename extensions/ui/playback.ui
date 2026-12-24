@@ -311,6 +311,7 @@ _yt_x_tab_title() {
 _yt_x_kitty_var() {
   if [ -n "$KITTY_WINDOW_ID" ]; then
     printf '\033]1337;SetUserVar=yt_x=%s\007' "$1"
+    [ -n "$1" ] || printf '\033]111\007' # a theme may have changed the background
   elif [ -z "$KONSOLE_VERSION" ] && [ "$TERM" != "linux" ]; then
     if [ -n "$1" ]; then printf '\033]10;#d6d3f0\007\033]11;#0b0714\007'; else printf '\033]110\007\033]111\007'; fi
   fi >/dev/tty 2>/dev/null

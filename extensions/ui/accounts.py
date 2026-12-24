@@ -36,12 +36,15 @@ FIREFOX = {
 CHROMIUM = {  # yt-dlp name: (label, folders)
     "chromium": ("Chromium", [CONFIG / "chromium", HOME / "snap/chromium/common/chromium",
                               FLATPAK / "org.chromium.Chromium/config/chromium"]),
-    "chrome": ("Chrome", [CONFIG / "google-chrome", FLATPAK / "com.google.Chrome/config/google-chrome"]),
-    "brave": ("Brave", [CONFIG / "BraveSoftware/Brave-Browser",
+    "chrome": ("Chrome", [CONFIG / "google-chrome", CONFIG / "google-chrome-beta", CONFIG / "google-chrome-unstable",
+                          FLATPAK / "com.google.Chrome/config/google-chrome"]),
+    "brave": ("Brave", [CONFIG / "BraveSoftware/Brave-Browser", CONFIG / "BraveSoftware/Brave-Browser-Beta",
+                        CONFIG / "BraveSoftware/Brave-Browser-Nightly",
+                        HOME / "snap/brave/current/.config/BraveSoftware/Brave-Browser",
                         FLATPAK / "com.brave.Browser/config/BraveSoftware/Brave-Browser"]),
-    "edge": ("Edge", [CONFIG / "microsoft-edge"]),
+    "edge": ("Edge", [CONFIG / "microsoft-edge", FLATPAK / "com.microsoft.Edge/config/microsoft-edge"]),
     "opera": ("Opera", [CONFIG / "opera"]),
-    "vivaldi": ("Vivaldi", [CONFIG / "vivaldi"]),
+    "vivaldi": ("Vivaldi", [CONFIG / "vivaldi", FLATPAK / "com.vivaldi.Vivaldi/config/vivaldi"]),
 }
 
 
@@ -127,10 +130,10 @@ def chromium_sessions():
             for database in found:
                 profile = database.parent.parent if database.parent.name == "Network" else database.parent
                 for (used,) in rows(database, """
-                        SELECT MAX(last_access_utc) / 1000000 - 11644473600 FROM cookies
-                        WHERE host_key LIKE '%youtube.com' AND name = 'LOGIN_INFO'"""):
-                    if used:
-                        yield used, f"{browser} - {profile.name}", key + ":{}", profile
+                        SELECT MAX(last_access_utc, creation_utc) / 1000000 - 11644473600 FROM cookies
+                        WHERE host_key LIKE '%youtube.com' AND name = 'LOGIN_INFO'
+                        ORDER BY 1 DESC LIMIT 1"""):
+                    yield used, f"{browser} - {profile.name}", key + ":{}", profile
 
 
 def main():
