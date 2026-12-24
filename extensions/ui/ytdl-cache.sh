@@ -2,6 +2,7 @@
 # yt-dlp with a cache, used by mpv inside yt-x so that tracks change quickly.
 #   ytdl-cache.sh <yt-dlp args> URL       (called by mpv)
 #   ytdl-cache.sh --prefetch URL          (called by prefetch.lua)
+#   ytdl-cache.sh --failed URL            (called by retry.lua: use another server)
 # The cache lives in yt-x's session folder and is deleted when yt-x exits.
 # The account session is only used when YouTube refuses the item without it
 # (age-restricted, private or members-only). Those items are remembered in
@@ -13,7 +14,9 @@ umask 077 # results obtained with the session may contain cookies
 dir="$YT_X_YTDL_CACHE"
 { [ -n "$dir" ] && mkdir -p "$dir"; } || exec yt-dlp "$@"
 
-if [ "$1" = "--prefetch" ]; then
+failed=
+[ "$1" = "--failed" ] && failed=1
+if [ "$1" = "--prefetch" ] || [ -n "$failed" ]; then
   # Same arguments mpv used last time (quality included), with another URL.
   url="$2"
   [ -s "$dir/last-args" ] || cp "$YT_X_LAST_ARGS" "$dir/last-args" 2>/dev/null || exit 1
@@ -53,6 +56,12 @@ servers() {
   python3 "${0%/*}/ytdlp/yt_x_servers.py" "$key.json" >/dev/null 2>&1 9>&-
   [ $? -ne 3 ] && : >"$key.ok"
 }
+if [ -n "$failed" ]; then
+  [ -s "$key.json" ] || exit 1
+  rm -f "$key.ok"
+  python3 "${0%/*}/ytdlp/yt_x_servers.py" --failed "$key.json" >/dev/null 2>&1 9>&- || rm -f "$key.json"
+  exit 0
+fi
 fresh=1
 [ -s "$key.json" ] && ! servers && rm -f "$key.json"
 

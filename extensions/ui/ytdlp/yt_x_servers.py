@@ -5,6 +5,7 @@ first fails, which happens with those that internet providers have at home, but
 yt-dlp and mpv only know the first.
 
   yt_x_servers.py --test URL  shows what each server answers
+  yt_x_servers.py --failed FILE.json  avoids its servers from now on. Exit code 3: no other works.
   yt_x_servers.py FILE.json   waits until they can be used and corrects the file. Exit code 3: its addresses no longer work.
 """
 import json
@@ -33,6 +34,20 @@ def host(url):
     return url.split("/")[2]
 
 
+def place(server):
+    """Servers go together: "rr4---sn-abc.googlevideo.com" is one of those of "sn-abc"."""
+    return server.split(".")[0].split("---")[-1]
+
+
+def avoided():
+    """Those that failed since yt-x was opened."""
+    try:
+        with open(os.path.join(os.environ["YT_X_YTDL_CACHE"], "bad-servers"), encoding="utf-8") as file:
+            return set(file.read().split())
+    except (KeyError, OSError):
+        return set()
+
+
 def others(url):
     """The second server, and the one that sends you to any that works."""
     second = re.search(r"[?&]mn=[^&]*?(?:%2C|,)([\w-]+)", url)
@@ -55,16 +70,17 @@ def videos(info):
 
 def check(url):
     """Returns the server to use instead (None: the same) and how the first one is."""
-    state = probe(url)
+    bad = avoided()
+    state = DEAD if place(host(url)) in bad else probe(url)
     if state != ANSWERS:  # those at internet providers may also refuse what the others give
         for other in others(url):
-            if probe(url.replace(host(url), other, 1)) == ANSWERS:
+            if place(other) not in bad and probe(url.replace(host(url), other, 1)) == ANSWERS:
                 return other, state
     return None, state
 
 
 def fix(info):
-    """Changes the addresses in info. Returns (changed, refused)."""
+    """Changes the addresses in info. Returns (changed, whether some have no server)."""
     found = {}
     for video in [*videos(info.get("requested_formats") or []), *videos(info)]:
         found.setdefault(host(video["url"]), video["url"])  # one of each server is enough
@@ -80,7 +96,7 @@ def fix(info):
             # The second server may be another for this format, if the first is the same.
             new = next(others(video["url"])) if results[old][0] != "redirector.googlevideo.com" else results[old][0]
             video["url"] = video["url"].replace(old, new, 1)
-    return bool(done), any(state == REFUSED and not other for other, state in results.values())
+    return bool(done), any(state != ANSWERS and not other for other, state in results.values())
 
 
 def wait(info):
@@ -119,17 +135,23 @@ def test(address):
         print("the video is asked for from another public IP:", "yes" if mine and ip and mine[1] != ip[1] else "no")
 
 
-def main(path):
+def main(path, failed=False):
     with open(path, encoding="utf-8") as file:
         info = json.load(file)
     wait(info)
-    changed, refused = fix(info)
+    if failed:
+        servers = {place(host(video["url"])) for video in videos(info.get("requested_formats") or [info])}
+        with open(os.path.join(os.environ["YT_X_YTDL_CACHE"], "bad-servers"), "a", encoding="utf-8") as file:
+            file.writelines(name + "\n" for name in servers - {"redirector"})
+    changed, useless = fix(info)
     if changed:
         with open(path + ".new", "w", encoding="utf-8") as file:
             json.dump(info, file)
         os.replace(path + ".new", path)
-    return 3 if refused else 0
+    return 3 if useless or (failed and not changed) else 0
 
 
 if __name__ == "__main__":
-    sys.exit(test(sys.argv[2]) if sys.argv[1] == "--test" else main(sys.argv[1]))
+    if sys.argv[1] == "--test":
+        sys.exit(test(sys.argv[2]))
+    sys.exit(main(sys.argv[-1], failed=sys.argv[1] == "--failed"))

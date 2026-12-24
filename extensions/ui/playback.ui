@@ -129,7 +129,7 @@ _yt_x_play_queue() {
   CONFIG_MPV_ARGS="$CONFIG_MPV_ARGS --script-opts-append=download-dir=$CLI_EXTENSIONS_DIR/ui"
   CONFIG_MPV_ARGS="$CONFIG_MPV_ARGS --script-opts-append=download-work=$CLI_CURRENT_STATE_DIR"
   CONFIG_MPV_ARGS="$CONFIG_MPV_ARGS --ytdl-raw-options-append=format-sort=res:$YT_X_QUALITY"
-  CONFIG_MPV_ARGS="$CONFIG_MPV_ARGS --script=$CLI_EXTENSIONS_DIR/ui/prefetch.lua"
+  CONFIG_MPV_ARGS="$CONFIG_MPV_ARGS --script=$CLI_EXTENSIONS_DIR/ui/prefetch.lua --script=$CLI_EXTENSIONS_DIR/ui/retry.lua"
   CONFIG_MPV_ARGS="$CONFIG_MPV_ARGS --script-opts-append=prefetch-helper=$CLI_EXTENSIONS_DIR/ui/ytdl-cache.sh"
   CONFIG_MPV_ARGS="$CONFIG_MPV_ARGS --script-opts-append=ytdl_hook-ytdl_path=$CLI_EXTENSIONS_DIR/ui/ytdl-cache.sh"
   _yt_x_vpn_ask
