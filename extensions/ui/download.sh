@@ -51,6 +51,8 @@ timestamps() {
     | max_by(length) // [] | .[] | "\(.time)\t\(.title)"'
 }
 
+export YT_X_CHECK_SERVERS=1 # see yt_x.py
+
 # yt-dlp with the chosen cookies. The refusals are the same as in ytdl-cache.sh.
 run() {
   case "$cookies" in

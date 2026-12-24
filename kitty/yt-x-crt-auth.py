@@ -1,6 +1,6 @@
 import re
 
-ALLOWED = ("shader_event yt-x-crt-on", "shader_event yt-x-crt-off")
+ALLOWED = ("kitten yt-x-crt-toggle.py on", "kitten yt-x-crt-toggle.py off")
 # Opening yt-x tabs, new or closed before: only yt-x, in a new tab (see newtab.sh).
 LAUNCH = {"args": ["sh", "-c", 'PATH="$HOME/.local/bin:$PATH" exec yt-x'], "type": "tab", "keep_focus": True}
 TAB = re.compile(r"YT_X_TAB=([0-9]+-[0-9]+|last)|YT_X_INCOGNITO=1")

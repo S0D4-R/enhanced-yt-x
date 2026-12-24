@@ -279,7 +279,7 @@ _yt_x_tabs_menu() {
 export YT_X_NEW_TAB="$CLI_EXTENSIONS_DIR/ui/newtab.sh"
 export YT_X_PID="$$"
 _yt_x_tab_keys="--bind='ctrl-t:execute-silent(\"\$YT_X_NEW_TAB\")' --bind='ctrl-w:execute-silent(\"\$YT_X_NEW_TAB\" --close)'
- --bind='ctrl-r:execute-silent(\"\$YT_X_NEW_TAB\" YT_X_TAB=last)' --bind='ctrl-x:execute-silent(\"\$YT_X_NEW_TAB\" YT_X_INCOGNITO=1)'"
+ --bind='ctrl-r:execute-silent(\"\$YT_X_NEW_TAB\" YT_X_TAB=last)' --bind='f2,resize:refresh-preview' --bind='ctrl-x:execute-silent(\"\$YT_X_NEW_TAB\" YT_X_INCOGNITO=1)'"
 YT_X_FZF_BASE="$YT_X_FZF_BASE $_yt_x_tab_keys"
 CONFIG_FZF_OPTS="$CONFIG_FZF_OPTS $_yt_x_tab_keys"
 export FZF_DEFAULT_OPTS="$CONFIG_FZF_OPTS"

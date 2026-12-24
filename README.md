@@ -17,7 +17,8 @@ YouTube in the terminal: a set of extensions that make [yt-x](https://github.com
 - **Downloads** choosing quality, in the background.
 - **Account** found by itself in your browsers (Firefox, Zen, LibreWolf, Chrome, Chromium, Brave, Edge... with their profiles and containers), or none. **Incognito** uses no account and keeps no history.
 - **VPN account**: when a VPN is on (WireGuard, OpenVPN...), plays with another session. It asks the first time.
-- **CRT filter** (`yt-x-crt`, or F2).
+- **CRT filter** (`yt-x-crt`, or F2). With it the thumbnails are slightly curved, as in an old TV (`BEND_X` and `BEND_Y` in `thumb.sh`).
+- **Thumbnails** that follow the size of the terminal, and go above the list in a narrow one.
 
 ## Install
 

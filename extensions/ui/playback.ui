@@ -20,6 +20,19 @@ if [ "$CONFIG_IMAGE_RENDERER" = "icat" ] && [ -z "$KITTY_WINDOW_ID" ] && [ "${YT
   export FZF_DEFAULT_OPTS="$CONFIG_FZF_OPTS"
 fi
 
+# Thumbnails: see thumb.sh. yt-x writes its preview functions once, and this follows them.
+export YT_X_THUMB="$CLI_EXTENSIONS_DIR/ui/thumb.sh"
+find "${XDG_RUNTIME_DIR:-$CLI_CACHE_DIR}" -maxdepth 1 -name 'yt-x-thumb-*' -mmin +720 -exec rm -f {} + 2>/dev/null # of closed windows
+__preview_fzf_create_shared_script
+grep -q YT_X_THUMB "$CLI_PREVIEW_FZF_SCRIPT" || cat >>"$CLI_PREVIEW_FZF_SCRIPT" <<'EOF'
+case "$YT_X_THUMB:$CONFIG_IMAGE_RENDERER" in
+?*:icat | ?*:chafa)
+  export CONFIG_IMAGE_RENDERER CONFIG_ICAT_ARGS CONFIG_CHAFA_ARGS
+  fzf_preview() { "$YT_X_THUMB" "$1"; }
+  ;;
+esac
+EOF
+
 _yt_x_in_playlist() {
   case "$STATE_CURRENT_PLAYLIST_URL" in
   *results\?search_query=*) return 1 ;;
@@ -312,6 +325,7 @@ _yt_x_kitty_var() {
   if [ -n "$KITTY_WINDOW_ID" ]; then
     printf '\033]1337;SetUserVar=yt_x=%s\007' "$1"
     [ -n "$1" ] || printf '\033]111\007' # a theme may have changed the background
+    [ -n "$1" ] || rm -f "${XDG_RUNTIME_DIR:-$CLI_CACHE_DIR/crt}/yt-x-thumb-$KITTY_PID-$KITTY_WINDOW_ID" # thumb.sh
   elif [ -z "$KONSOLE_VERSION" ] && [ "$TERM" != "linux" ]; then
     if [ -n "$1" ]; then printf '\033]10;#d6d3f0\007\033]11;#0b0714\007'; else printf '\033]110\007\033]111\007'; fi
   fi >/dev/tty 2>/dev/null

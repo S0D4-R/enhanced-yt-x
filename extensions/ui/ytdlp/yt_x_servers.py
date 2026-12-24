@@ -1,0 +1,96 @@
+"""Makes sure that YouTube's video servers answer, and changes those that do not.
+
+Each address names two servers, "mn=first,second": browsers go to the second when the
+first fails, which happens with those that internet providers have at home, but
+yt-dlp and mpv only know the first.
+
+  yt_x_servers.py FILE.json   corrects the file. Exit code 3: its addresses no longer work.
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
+
+ANSWERS, REFUSED, DEAD = "answers", "refused", "dead"
+
+
+def probe(url):
+    """Asks for two bytes of the video."""
+    result = subprocess.run(
+        ["curl", "-sL", "-r", "0-1", "-o", os.devnull, "--connect-timeout", "4", "-m", "8", "-w", "%{http_code}", url],
+        stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False)
+    code = result.stdout[-3:]
+    if result.returncode or code.startswith("5"):
+        return DEAD
+    return REFUSED if code.startswith("4") else ANSWERS
+
+
+def host(url):
+    return url.split("/")[2]
+
+
+def others(url):
+    """The second server, and the one that sends you to any that works."""
+    second = re.search(r"[?&]mn=[^&]*?(?:%2C|,)([\w-]+)", url)
+    number = re.search(r"[?&]fvip=(\d+)", url)
+    if second and number:
+        yield f"rr{number[1]}---{second[1]}.googlevideo.com"
+    yield "redirector.googlevideo.com"
+
+
+def videos(info):
+    """Everything in the result that has the address of a video."""
+    if isinstance(info, dict):
+        if re.match(r"https://[^/]+\.googlevideo\.com/videoplayback\?", str(info.get("url"))):
+            yield info
+        info = list(info.values())
+    if isinstance(info, list):
+        for item in info:
+            yield from videos(item)
+
+
+def check(url):
+    """Returns the server to use instead (None: the same) and how the first one is."""
+    state = probe(url)
+    if state == DEAD:
+        for other in others(url):
+            if probe(url.replace(host(url), other, 1)) == ANSWERS:
+                return other, state
+    return None, state
+
+
+def fix(info):
+    """Changes the addresses in info. Returns (changed, refused)."""
+    found = {}
+    for video in [*videos(info.get("requested_formats") or []), *videos(info)]:
+        found.setdefault(host(video["url"]), video["url"])  # one of each server is enough
+    if not found:
+        return False, False
+    with ThreadPoolExecutor(len(found)) as pool:
+        results = dict(zip(found, pool.map(check, found.values())))
+    done = set()
+    for video in videos(info):
+        old = host(video["url"])
+        if id(video) not in done and results.get(old, (None,))[0]:
+            done.add(id(video))
+            # The second server may be another for this format, if the first is the same.
+            new = next(others(video["url"])) if results[old][0] != "redirector.googlevideo.com" else results[old][0]
+            video["url"] = video["url"].replace(old, new, 1)
+    return bool(done), any(state == REFUSED for _, state in results.values())
+
+
+def main(path):
+    with open(path, encoding="utf-8") as file:
+        info = json.load(file)
+    changed, refused = fix(info)
+    if changed:
+        with open(path + ".new", "w", encoding="utf-8") as file:
+            json.dump(info, file)
+        os.replace(path + ".new", path)
+    return 3 if refused else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1]))

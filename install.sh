@@ -264,6 +264,7 @@ if at_least "$version" 0 51; then
   for file in "$tmp"/shaders/*; do put "$file" "$config/kitty/shaders/${file##*/}"; done
   put "$here/bin/yt-x-crt" "$bin/yt-x-crt"
   put "$here/kitty/yt-x-crt.py" "$config/kitty/yt-x-crt.py"
+  put "$here/kitty/yt-x-crt-toggle.py" "$config/kitty/yt-x-crt-toggle.py"
   kitty_include yt-x-crt.conf
 fi
 if have konsole; then sh "$config/yt-x/extensions/ui/newtab.sh" --konsole-profile; fi

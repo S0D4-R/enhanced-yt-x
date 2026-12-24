@@ -44,7 +44,7 @@ _yt_x_theme_apply() {
   --border=bold --list-border=sharp --input-border=sharp --header-border=sharp --footer-border=sharp
   --border-label=' // ENHANCED YT-X // ' --border-label-pos=3
   --gutter=' ' --bind=load:refresh-preview --pointer='▶' --marker='◆' --prompt='>> ' --ghost='search...'
-  --preview-window=border-sharp,left,38%,wrap-word --preview-label=' [ PREVIEW ] '"
+  --preview-window='border-sharp,left,38%,wrap-word,<34(border-sharp,up,55%,wrap-word)' --preview-label=' [ PREVIEW ] '"
   export FZF_DEFAULT_OPTS="$CONFIG_FZF_OPTS"
 }
 

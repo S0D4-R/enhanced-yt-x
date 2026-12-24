@@ -80,3 +80,16 @@ try:
     EJSBaseJCP._ENABLE_PREPROCESSED_PLAYER_CACHE = True
 except ImportError:
     pass
+
+# Downloads: if a video server does not answer, use the other one that YouTube gives.
+# (What is played goes through ytdl-cache.sh, which looks each time.)
+if os.environ.get("YT_X_CHECK_SERVERS"):
+    import yt_x_servers
+    from yt_dlp.extractor.youtube import YoutubeIE
+
+    def _real_extract(self, url, original=YoutubeIE._real_extract):
+        info = original(self, url)
+        yt_x_servers.fix(info)
+        return info
+
+    YoutubeIE._real_extract = _real_extract

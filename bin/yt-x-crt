@@ -5,7 +5,7 @@ if [ "$1" = "--incognito" ]; then
   shift
   export YT_X_INCOGNITO=1
 fi
-crt() { kitten @ action "shader_event yt-x-crt-$1" >/dev/null 2>&1; }
+crt() { kitten @ action "kitten yt-x-crt-toggle.py $1" >/dev/null 2>&1; }
 
 if [ -n "$KITTY_WINDOW_ID" ] && crt on; then
   trap 'crt off' EXIT

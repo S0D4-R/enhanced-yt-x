@@ -46,6 +46,15 @@ key="$dir/$(printf '%s\n' "$net" "$@" | sha256sum | cut -d' ' -f1)"
 exec 9>"$key.lock"
 flock 9
 
+# Is the video there? Its server may have stopped answering, and then the other one that
+# YouTube gives is used. If the addresses kept here no longer work, new ones are asked for.
+servers() {
+  [ -n "$(find "$key.ok" -mmin -1 2>/dev/null)" ] && return 0 # just looked
+  python3 "${0%/*}/ytdlp/yt_x_servers.py" "$key.json" >/dev/null 2>&1 9>&-
+  [ $? -ne 3 ] && : >"$key.ok"
+}
+[ -s "$key.json" ] && ! servers && rm -f "$key.json"
+
 # Stream addresses expire after about 6 hours.
 if [ -z "$(find "$key.json" -mmin -240 2>/dev/null)" ]; then
   for item in "$@"; do :; done # last argument: the URL
@@ -83,5 +92,6 @@ if [ -z "$(find "$key.json" -mmin -240 2>/dev/null)" ]; then
     exit "$rc"
   fi
   mv "$key.tmp" "$key.json"
+  servers # a new address that is refused is left alone: some only work after a few seconds
 fi
 [ -n "$prefetch" ] || cat "$key.json"
