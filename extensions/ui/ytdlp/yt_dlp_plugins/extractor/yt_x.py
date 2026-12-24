@@ -81,6 +81,27 @@ try:
 except ImportError:
     pass
 
+# For the lists: which sections the channel has, and the card of a channel in searches.
+try:
+    import yt_x_channel
+    from yt_dlp.extractor.youtube._tab import YoutubeTabBaseInfoExtractor as _Tabs
+
+    def _extract_from_tabs(self, item_id, ytcfg, data, tabs, original=_Tabs._extract_from_tabs):
+        result = original(self, item_id, ytcfg, data, tabs)
+        result["yt_x_channel"] = yt_x_channel.sections(data)
+        return result
+
+    def _extract_response(self, *args, original=_Tabs._extract_response, **kwargs):
+        response = original(self, *args, **kwargs)
+        if kwargs.get("ep") == "search":
+            yt_x_channel.channel_cards(response)
+        return response
+
+    _Tabs._extract_from_tabs = _extract_from_tabs
+    _Tabs._extract_response = _extract_response
+except (ImportError, AttributeError):  # another version of yt-dlp: the lists stay as they were
+    pass
+
 # Downloads: if a video server does not answer, use the other one that YouTube gives.
 # (What is played goes through ytdl-cache.sh, which looks each time.)
 if os.environ.get("YT_X_CHECK_SERVERS"):

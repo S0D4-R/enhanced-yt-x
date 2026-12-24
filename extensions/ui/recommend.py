@@ -4,6 +4,7 @@
     recommend.py related  ACCOUNT VIDEO_ID [FOLDER]   next to a video on the website
     recommend.py mixes    ACCOUNT [VIDEO_ID...]       mixes from the home page and those videos
     recommend.py playlist ACCOUNT URL                 first items of a mix or playlist
+    recommend.py home     ACCOUNT CHANNEL...          front page of a channel: "@name" or "channel" "UC..."
 
 ACCOUNT is a yt-dlp browser specification, or "-" to ask without an account.
 With FOLDER, the thumbnails are saved there: ID.jpg and ID.bgra (raw, for mpv).
@@ -28,24 +29,15 @@ except ImportError:  # yt-dlp's official file is also a Python package
     sys.path.insert(0, shutil.which("yt-dlp") or "")
     import yt_dlp
 from yt_dlp.networking import Request
+from yt_x_channel import find, sections
 
 SITE = "https://www.youtube.com/"
 THUMB = (320, 180)
-
-
-def find(node, key):
-    if isinstance(node, dict):
-        for name, value in node.items():
-            if name == key:
-                yield value
-            else:
-                yield from find(value, key)
-    elif isinstance(node, list):
-        for value in node:
-            yield from find(value, key)
+SHELF = 6  # items of each shelf, in the front page of a channel
 
 
 def page(ydl, address):
+    ydl.get_info_extractor("YoutubeTab").initialize()  # answers the notice about cookies, in Europe
     html = ydl.urlopen(Request(SITE + address)).read().decode("utf-8", "replace")
     start = re.search(r"var ytInitialData\s*=\s*", html)
     return json.JSONDecoder().raw_decode(html, start.end())[0] if start else {}
@@ -102,6 +94,38 @@ def entries(data):
     return list(seen.values())
 
 
+def short(card):
+    key = next((w.get("videoId") for w in find(card, "reelWatchEndpoint")), None)
+    texts = card.get("overlayMetadata", {})
+    image = next((i.get("sources") for i in find(card, "image") if i.get("sources")), [])
+    return key and {
+        "id": key,
+        "url": f"{SITE}shorts/{key}",
+        "title": clean(texts.get("primaryText", {}).get("content")) or key,
+        "description": clean(texts.get("secondaryText", {}).get("content")) or None,
+        "thumbnails": [{"url": i["url"]} for i in image],
+    }
+
+
+def home(data):
+    """Its shelves, one after another, with a few items of each."""
+    name = next((m.get("title") for m in find(data, "channelMetadataRenderer")), None)
+    tab = next((t for t in find(data, "tabRenderer") if t.get("selected")), {})
+    seen = {}
+    for section in find(tab, "itemSectionRenderer"):
+        for kind in ("shelfRenderer", "reelShelfRenderer"):
+            for shelf in find(section, kind):
+                title = shelf.get("title", {})
+                title = clean(title.get("simpleText") or "".join(r.get("text", "") for r in title.get("runs", [])))
+                items = entries(shelf) + [i for i in map(short, find(shelf, "shortsLockupViewModel")) if i]
+                for item in [i for i in items if i["id"] not in seen][:SHELF]:
+                    if not item.get("description"):  # there is no channel in these
+                        item["description"], item["channel"] = item.get("channel"), None
+                    item["channel"] = item.get("channel") or name
+                    seen[item["id"]] = {**item, "yt_x_shelf": title}
+    return {"title": f"{name} - Home", "entries": list(seen.values()), "yt_x_channel": sections(data)}
+
+
 def save_thumbnail(item, folder):
     target = folder / f"{item['id']}.jpg"
     try:
@@ -136,6 +160,8 @@ def main():
                         found.setdefault(item["id"], item)
             # "My Mix" first
             result = {"title": "Mixes", "entries": sorted(found.values(), key=lambda i: not i["id"].startswith("RDMM"))}
+        elif action == "home":
+            result = home(page(ydl, "/".join(rest) + "/featured?hl=en&persist_hl=0"))
         else:
             result = {"title": "Recommended", "entries": entries(page(ydl, f"watch?v={rest[0]}"))}
     if action == "related" and len(rest) > 1:

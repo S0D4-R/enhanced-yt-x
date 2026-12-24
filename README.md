@@ -7,6 +7,7 @@ YouTube in the terminal: a set of extensions that make [yt-x](https://github.com
 ## What it adds
 
 - **Search** with videos, playlists, mixes and channels together, `✓` / `◐` on what you have seen, and `[Members only]` on what a channel keeps for those who pay it. Paste a YouTube link to open its menu.
+- **Channels** open with their sections (Home, Videos, Shorts, Live, Playlists, Search...) in a bar, inside the same tab. `←` / `→`, `Tab` or a click change of section; `Esc` leaves the channel.
 - **The menu of a video** shows its thumbnail and details, like the lists.
 - **Audio in the terminal** with bars that follow the music, lyrics and subtitles.
 - **Playlists** that go on by themselves, with the next tracks prepared in advance.

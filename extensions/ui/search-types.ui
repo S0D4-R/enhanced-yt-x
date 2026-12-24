@@ -60,7 +60,8 @@ _fetch_playlist() {
             | .value
             | .yt_x_kind = kind
             | .yt_x_title = (.title // "")
-            | .yt_x_prefix = [$n + " ", (if $mixed then (kind | tag) else "" end)]
+            | .yt_x_prefix = [$n + " ", (if $mixed then (kind | tag) else "" end)
+                + (if .yt_x_shelf then .yt_x_shelf[:28] + " › " else "" end)]
             | .title = (.yt_x_prefix | add) + .yt_x_title
           ))'
   )"
@@ -105,6 +106,96 @@ __menu_playlist_explorer() {
   menu_media_actions
 }
 
+# ---- Sections of a channel (Home, Videos, Shorts...), inside the same tab: a bar over
+# its lists. Left and right, TAB or a click change of section. ESC leaves the channel.
+
+# $1: "draw" for the bar, or which section is wanted: "next", "prev" or "line:column"
+# of a click on the bar. Prints it.
+_yt_x_sections() {
+  local now cols
+  case "$STATE_CURRENT_PLAYLIST_URL" in
+  https://yt-x.invalid/home/*) now=featured ;;
+  *)
+    now="${STATE_CURRENT_PLAYLIST_URL%%\?*}"
+    now="${now##*/}"
+    ;;
+  esac
+  cols="$(stty size 2>/dev/null </dev/tty | cut -d' ' -f2)"
+  # shellcheck disable=SC2086
+  printf '%s' "$STATE_CURRENT_PLAYLIST_RESULTS" | jq -r '.yt_x_channel.sections[]?' 2>/dev/null |
+    awk -v want="$1" -v now="$now" -v cols="${cols:-80}" -v on="$THEME_FZF_PREVIEW_TITLE" -v off="$THEME_FZF_ICON_COLOR_PRIMARY" '
+      BEGIN { name["featured"] = "HOME"; name["streams"] = "LIVE" }
+      { id[NR] = $0; text[NR] = ($0 in name) ? name[$0] : toupper($0); if ($0 == now) at = NR }
+      END {
+        if (!NR) exit
+        if (!at) at = 1
+        if (want == "next") { print id[at % NR + 1]; exit }
+        if (want == "prev") { print id[(at + NR - 2) % NR + 1]; exit }
+        text[at] = "[" text[at] "]"
+        # The list takes 62% of the terminal, or all of it if it is narrow (see theme.ui).
+        room = (cols < 90 ? cols : cols * 0.62) - 14
+        for (from = 1; from < at; from++) {
+          used = 0
+          for (i = from; i <= at; i++) used += length(text[i]) + 2
+          if (used <= room) break
+        }
+        split(want, click, ":")
+        column = 5 # after the arrows
+        line = "\342\227\200 \342\226\266 "
+        for (i = from; i <= NR; i++) {
+          if (want != "draw" && click[1] > 1 && click[2] >= column && click[2] < column + length(text[i]) + 1) { print id[i]; exit }
+          line = line (i == at ? on : off) text[i] "\033[0m" (i < NR ? "  " : "")
+          column += length(text[i]) + 2
+        }
+        if (want == "draw") print line
+      }'
+}
+
+_yt_x_channel_bar() {
+  YT_X_CHANNEL_BAR=
+  case "$STATE_CURRENT_PLAYLIST_RESULTS" in *'"yt_x_channel"'*) YT_X_CHANNEL_BAR="$(_yt_x_sections draw | sed "s| |$(printf '\302\240')|g")" ;; esac
+}
+
+_yt_x_section_file() {
+  printf '%s/section-%s.json' "$CLI_CURRENT_STATE_DIR" "$(printf '%s' "$1" | _util_generate_hash)"
+}
+
+# Changes the list being shown for section $1, in its place. $2: where the channel was opened
+_yt_x_section_open() {
+  local channel base url term file
+  [ -n "$1" ] || return 0
+  channel="$(printf '%s' "$STATE_CURRENT_PLAYLIST_RESULTS" | jq -c '.yt_x_channel')"
+  base="$(printf '%s' "$channel" | jq -r '.base')"
+  case "$1" in
+  featured) url="https://yt-x.invalid/home/${base#https://www.youtube.com/}" ;;
+  search)
+    term="$(ui_prompt "Search in this channel" | jq -Rr '@uri')"
+    [ -n "$term" ] || return 0
+    url="$base/search?query=$term"
+    ;;
+  *) url="$base/$1" ;;
+  esac
+  # The sections already seen are kept while yt-x is open.
+  [ "$STATE_CURRENT_PLAYLIST_START" = 1 ] &&
+    printf '%s' "$STATE_CURRENT_PLAYLIST_RESULTS" >"$(_yt_x_section_file "$STATE_CURRENT_PLAYLIST_URL")"
+
+  _state_pop "$((STATE_CURRENT - $2 + 1))"
+  STATE_CURRENT_PLAYLIST_START=1
+  STATE_CURRENT_PLAYLIST_END="$CONFIG_PER_PAGE"
+  file="$(_yt_x_section_file "$url")"
+  if [ -s "$file" ]; then
+    STATE_CURRENT_PLAYLIST_RESULTS="$(cat "$file")"
+    STATE_CURRENT_PLAYLIST_URL="$url"
+    STATE_CURRENT_PLAYLIST_TITLE="$(printf '%s' "$STATE_CURRENT_PLAYLIST_RESULTS" | jq -r '.title')"
+  else
+    _fetch_playlist "$url"
+    # If it could not be loaded, the bar stays to go to another.
+    STATE_CURRENT_PLAYLIST_RESULTS="$(printf '%s' "${STATE_CURRENT_PLAYLIST_RESULTS:-{\}}" |
+      jq -c --argjson c "$channel" '.entries //= [] | .yt_x_channel //= $c')"
+  fi
+  _state_push
+}
+
 # Marks each video: "✓" watched (80% or more), "◐" started (see history.lua), and
 # those that only the members who pay the channel can play.
 _yt_x_mark_watched() {
@@ -140,6 +231,7 @@ $TXT_MENU_BACK
 $TXT_MENU_EXIT"
 
   while true; do
+    _yt_x_channel_bar
     # The queue may have changed since it was opened.
     [ "$STATE_CURRENT_PLAYLIST_URL" = "$YT_X_QUEUE_URL" ] && _fetch_playlist "$YT_X_QUEUE_URL"
     _yt_x_mark_watched
@@ -152,11 +244,12 @@ $TXT_MENU_EXIT"
       choice="$(
         printf "%s\n%s\n" "$titles" "$other_choices" |
           preview "$STATE_CURRENT_PLAYLIST_RESULTS" |
-          ui_launcher_with_preview "$TXT_MENU_PLAYLIST_EXPLORER_PROMPT"
+          YT_X_BAR="$YT_X_CHANNEL_BAR" ui_launcher_with_preview "$TXT_MENU_PLAYLIST_EXPLORER_PROMPT"
       )"
     fi
 
     case "$choice" in
+    yt-x:section:*) _yt_x_section_open "$(_yt_x_sections "${choice#yt-x:section:}")" "$base_state" ;;
     "$TXT_MENU_MAIN_SEARCH") __menu_main_search ;;
     "$TXT_MENU_NEXT") __menu_playlist_explorer_next ;;
     "$TXT_MENU_PREVIOUS") __menu_playlist_explorer_previous ;;
