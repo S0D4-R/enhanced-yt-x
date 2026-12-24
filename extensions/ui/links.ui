@@ -49,6 +49,8 @@ if start:
         "description": (video.get("shortDescription") or "")[:1000] or None,
         "upload_date": "".join(date.groups()) if date else None,
         "live_status": "is_live" if video.get("isLive") else None,
+        # that of this video: those of the others in the page have another name
+        "availability": "subscriber_only" if "BADGE_STYLE_TYPE_MEMBERS_ONLY" in page else None,
     }))' 2>/dev/null
 }
 

@@ -242,6 +242,7 @@ menu_media_actions() {
 }
 
 _yt_x_preview_script() { # of the item $1, made by yt-x
+  set -- "$(printf '%s' "$1" | jq -c 'if .availability == "subscriber_only" then .title = "[Members only] " + .title else . end')"
   __preview_fzf_generate_script_for_item "$1"
   printf '%s/%s.sh' "$CLI_PREVIEW_SCRIPTS_DIR" "$(printf '%s' "$1" | jq -r '.title' | tr -d '\n' | _util_generate_hash)"
 }
@@ -309,7 +310,7 @@ EOF
 _yt_x_with_details() { # item, file
   printf '%s' "$1" | jq -c --slurpfile d "$2" '($d[0] // {}) as $d
     | .channel //= $d.author_name | .duration //= $d.duration | .view_count //= $d.view_count
-    | .description //= $d.description | .live_status //= $d.live_status
+    | .description //= $d.description | .live_status //= $d.live_status | .availability //= $d.availability
     | if .timestamp then . else .upload_date //= $d.upload_date end'
 }
 

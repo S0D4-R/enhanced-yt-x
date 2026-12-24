@@ -98,6 +98,8 @@ while :; do
       [ "$rc" -ne 0 ] && [ -n "$vpn" ] && grep -qi 'not a bot' "$key.err" && echo "$YT_X_VPN_REFUSED" >>"$key.err"
       [ "$rc" -eq 0 ] && [ -z "$known" ] && [ -n "$YT_X_RESTRICTED" ] && printf '%s\n' "$item" >>"$YT_X_RESTRICTED"
     fi
+    [ "$rc" -ne 0 ] && grep -qiE 'members-only|join this channel' "$key.err" &&
+      echo "ERROR: This video is only for the members who pay this channel. If you are one, choose that account in yt-x's main menu." >>"$key.err"
     cat "$key.err" >&2
     if [ "$rc" -ne 0 ] || ! [ -s "$key.tmp" ]; then
       cat "$key.tmp"

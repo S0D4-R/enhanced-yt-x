@@ -89,6 +89,7 @@ def entry(card):
         "description": " · ".join(rows[1]) if len(rows) > 1 else None,
         "duration": next((seconds(b) for b in badges if re.fullmatch(r"[\d:]+", b)), None) if kind == "VIDEO" else None,
         "thumbnails": [{"url": image["url"]} for image in images],
+        "availability": "subscriber_only" if "BADGE_MEMBERS_ONLY" in find(card, "badgeStyle") else None,
     }
 
 

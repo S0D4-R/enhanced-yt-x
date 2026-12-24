@@ -105,7 +105,8 @@ __menu_playlist_explorer() {
   menu_media_actions
 }
 
-# Marks each video: "✓" watched (80% or more), "◐" started. See history.lua.
+# Marks each video: "✓" watched (80% or more), "◐" started (see history.lua), and
+# those that only the members who pay the channel can play.
 _yt_x_mark_watched() {
   local seen started marked
   seen="$CLI_MY_DIR/watched.txt"
@@ -120,7 +121,8 @@ _yt_x_mark_watched() {
           if .yt_x_prefix then
             (if .yt_x_kind == "Playlist" or .yt_x_kind == "Mix" or .yt_x_kind == "Channel" then "  "
              elif $s[.id // ""] then "✓ " elif $h[.id // ""] then "◐ " else "  " end) as $m
-            | .title = .yt_x_prefix[0] + $m + .yt_x_prefix[1] + .yt_x_title
+            | .title = .yt_x_prefix[0] + $m + .yt_x_prefix[1]
+              + (if .availability == "subscriber_only" then "[Members only] " else "" end) + .yt_x_title
           else . end)'
   )"
   [ -n "$marked" ] && STATE_CURRENT_PLAYLIST_RESULTS="$marked"

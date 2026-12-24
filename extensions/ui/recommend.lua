@@ -39,6 +39,9 @@ local function load_list(id, callback)
   run({ "python3", "-I", dir .. "/recommend.py", "related", account, id, pictures }, nil, function(result)
     local data = result.status == 0 and utils.parse_json(result.stdout)
     local list = data and data.entries or {}
+    for _, item in ipairs(list) do
+      if item.availability == "subscriber_only" then item.channel = "[Members only] " .. (item.channel or "") end
+    end
     if #list > 0 then lists[id] = list end
     local callbacks = waiting[id]
     waiting[id] = nil
