@@ -53,45 +53,51 @@ servers() {
   python3 "${0%/*}/ytdlp/yt_x_servers.py" "$key.json" >/dev/null 2>&1 9>&-
   [ $? -ne 3 ] && : >"$key.ok"
 }
+fresh=1
 [ -s "$key.json" ] && ! servers && rm -f "$key.json"
 
-# Stream addresses expire after about 6 hours.
-if [ -z "$(find "$key.json" -mmin -240 2>/dev/null)" ]; then
-  for item in "$@"; do :; done # last argument: the URL
-  rc=1
-  known=
-  vpn=
-  if session="$(_yt_x_vpn_session)"; then
-    YT_X_YTDL_BROWSER="$session"
-    [ -n "$session" ] && known=1 vpn=1
-  fi
-  [ -n "$YT_X_YTDL_BROWSER" ] && grep -qxF -- "$item" "$YT_X_RESTRICTED" 2>/dev/null && known=1
-  [ -n "$YT_X_YTDL_BROWSER" ] && [ -e "$bot" ] && known=1
-  if [ -z "$known" ]; then
-    yt-dlp "$@" >"$key.tmp" 2>"$key.err" 9>&-
-    rc=$?
-    if [ "$rc" -ne 0 ] && grep -qi 'not a bot' "$key.err"; then
-      if [ -n "$YT_X_YTDL_BROWSER" ]; then
-        : >"$bot"
-        known=1
-      else
-        echo "ERROR: YouTube does not trust this connection (a VPN?). Choose an account in yt-x's main menu, or another VPN server." >>"$key.err"
+while :; do
+
+  # Stream addresses expire after about 6 hours.
+  if [ -z "$(find "$key.json" -mmin -240 2>/dev/null)" ]; then
+    for item in "$@"; do :; done # last argument: the URL
+    rc=1
+    known=
+    vpn=
+    if session="$(_yt_x_vpn_session)"; then
+      YT_X_YTDL_BROWSER="$session"
+      [ -n "$session" ] && known=1 vpn=1
+    fi
+    [ -n "$YT_X_YTDL_BROWSER" ] && grep -qxF -- "$item" "$YT_X_RESTRICTED" 2>/dev/null && known=1
+    [ -n "$YT_X_YTDL_BROWSER" ] && [ -e "$bot" ] && known=1
+    if [ -z "$known" ]; then
+      yt-dlp "$@" >"$key.tmp" 2>"$key.err" 9>&-
+      rc=$?
+      if [ "$rc" -ne 0 ] && grep -qi 'not a bot' "$key.err"; then
+        if [ -n "$YT_X_YTDL_BROWSER" ]; then
+          : >"$bot"
+          known=1
+        else
+          echo "ERROR: YouTube does not trust this connection (a VPN?). Choose an account in yt-x's main menu, or another VPN server." >>"$key.err"
+        fi
       fi
     fi
+    if [ -n "$known" ] || { [ "$rc" -ne 0 ] && [ -n "$YT_X_YTDL_BROWSER" ] &&
+      grep -qiE 'confirm your age|age-restricted|inappropriate|private video|members-only|join this channel|requested format is not available' "$key.err"; }; then
+      yt-dlp --cookies-from-browser "$YT_X_YTDL_BROWSER" "$@" >"$key.tmp" 2>"$key.err" 9>&-
+      rc=$?
+      [ "$rc" -ne 0 ] && [ -n "$vpn" ] && grep -qi 'not a bot' "$key.err" && echo "$YT_X_VPN_REFUSED" >>"$key.err"
+      [ "$rc" -eq 0 ] && [ -z "$known" ] && [ -n "$YT_X_RESTRICTED" ] && printf '%s\n' "$item" >>"$YT_X_RESTRICTED"
+    fi
+    cat "$key.err" >&2
+    if [ "$rc" -ne 0 ] || ! [ -s "$key.tmp" ]; then
+      cat "$key.tmp"
+      exit "$rc"
+    fi
+    mv "$key.tmp" "$key.json"
+    # Refused although new: some homes go out through several IPs, and it was for another.
+    servers || { [ "$fresh" -lt 3 ] && fresh=$((fresh + 1)) && rm -f "$key.json" && continue; }
   fi
-  if [ -n "$known" ] || { [ "$rc" -ne 0 ] && [ -n "$YT_X_YTDL_BROWSER" ] &&
-    grep -qiE 'confirm your age|age-restricted|inappropriate|private video|members-only|join this channel|requested format is not available' "$key.err"; }; then
-    yt-dlp --cookies-from-browser "$YT_X_YTDL_BROWSER" "$@" >"$key.tmp" 2>"$key.err" 9>&-
-    rc=$?
-    [ "$rc" -ne 0 ] && [ -n "$vpn" ] && grep -qi 'not a bot' "$key.err" && echo "$YT_X_VPN_REFUSED" >>"$key.err"
-    [ "$rc" -eq 0 ] && [ -z "$known" ] && [ -n "$YT_X_RESTRICTED" ] && printf '%s\n' "$item" >>"$YT_X_RESTRICTED"
-  fi
-  cat "$key.err" >&2
-  if [ "$rc" -ne 0 ] || ! [ -s "$key.tmp" ]; then
-    cat "$key.tmp"
-    exit "$rc"
-  fi
-  mv "$key.tmp" "$key.json"
-  servers # a new address that is refused is left alone: some only work after a few seconds
-fi
+  break
+done
 [ -n "$prefetch" ] || cat "$key.json"

@@ -4,13 +4,14 @@ Each address names two servers, "mn=first,second": browsers go to the second whe
 first fails, which happens with those that internet providers have at home, but
 yt-dlp and mpv only know the first.
 
-  yt_x_servers.py FILE.json   corrects the file. Exit code 3: its addresses no longer work.
+  yt_x_servers.py FILE.json   waits until they can be used and corrects the file. Exit code 3: its addresses no longer work.
 """
 import json
 import os
 import re
 import subprocess
 import sys
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 ANSWERS, REFUSED, DEAD = "answers", "refused", "dead"
@@ -81,9 +82,18 @@ def fix(info):
     return bool(done), any(state == REFUSED for _, state in results.values())
 
 
+def wait(info):
+    """YouTube refuses an address until its "available_at", as long as the advert would
+    last. mpv only knows since 0.42 (Debian 13 has 0.40)."""
+    chosen = info.get("requested_formats") or [info]
+    until = max((video.get("available_at") or 0 for video in chosen), default=0)
+    time.sleep(min(max(until - time.time(), 0), 60))
+
+
 def main(path):
     with open(path, encoding="utf-8") as file:
         info = json.load(file)
+    wait(info)
     changed, refused = fix(info)
     if changed:
         with open(path + ".new", "w", encoding="utf-8") as file:
