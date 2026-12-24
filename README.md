@@ -1,6 +1,6 @@
 # enhanced-yt-x
 
-YouTube in the terminal: a set of extensions that make [yt-x](https://github.com/Benexl/yt-x) do more. Made for [kitty](https://sw.kovidgoyal.net/kitty/). yt-x itself is not modified.
+YouTube in the terminal: a set of extensions that make [yt-x](https://github.com/Benexl/yt-x) do more. Best in [kitty](https://sw.kovidgoyal.net/kitty/), and it works in any terminal. yt-x itself is not modified.
 
 **Free to use, change and share. Not for sale**: see [Licence](#licence).
 
@@ -12,10 +12,10 @@ YouTube in the terminal: a set of extensions that make [yt-x](https://github.com
 - **Playlists** that go on by themselves, with the next tracks prepared in advance.
 - **Queue** of your own. Adding from one tab reaches the one that is playing. `Ctrl+Q`, or a click on `MY QUEUE`, opens it from any menu.
 - **Recommended** and **Mixes**, with pictures, in the menus and while playing.
-- **Tabs** in kitty, reopened where they were after closing yt-x.
+- **Tabs** in any terminal, reopened where they were after closing yt-x.
 - **Sponsors skipped** with [SponsorBlock](https://sponsor.ajay.app).
 - **Downloads** choosing quality, in the background.
-- **Account** taken from a browser session, or none. **Incognito** uses no account and keeps no history.
+- **Account** found by itself in your browsers (Firefox, Zen, LibreWolf, Chrome, Chromium, Brave, Edge... with their profiles and containers), or none. **Incognito** uses no account and keeps no history.
 - **VPN account**: when a VPN is on (WireGuard, OpenVPN...), plays with another session. It asks the first time.
 - **CRT filter** (`yt-x-crt`, or F2).
 
@@ -29,22 +29,23 @@ cd enhanced-yt-x
 
 The installer looks for what is missing and installs it:
 
-- **With your package manager** (`pacman`, `apt`, `dnf` or `zypper`; it shows the command and asks): mpv, jq, curl, Python 3, ffmpeg, fzf, kitty and chafa.
-- **From their official GitHub releases, checking the checksum**, into `~/.local/bin`, only if your system lacks them or has a version that is too old: yt-x, yt-dlp, deno and fzf.
+- **With your package manager** (`pacman`, `apt`, `dnf` or `zypper`; it shows the command and asks): mpv, jq, curl, Python 3 (with secretstorage, to read the sessions of Chrome and its relatives), ffmpeg, fzf, tmux, chafa, wl-clipboard or xclip, fontconfig and kitty.
+- **From their official GitHub releases, checking the checksum**, into `~/.local/bin`, only if your system lacks them or has a version that is too old: yt-x, yt-dlp, deno, fzf, the icon font (`~/.local/share/fonts`) and kitty (`~/.local/kitty.app`, about 50 MB; Debian's has no CRT filter).
 
-Then it copies the extensions to `~/.config/yt-x` and adds its settings at the end of `~/.config/yt-x/config` (see `config.example`). Every file it changes is backed up as `*.bak-<date>`. `./install.sh --yes` does not ask; `./install.sh --no-deps` only copies the files.
+Then it copies the extensions to `~/.config/yt-x` and adds its settings at the end of `~/.config/yt-x/config` (see `config.example`). It adds `~/.local/bin` to the `PATH` in `~/.bashrc` or `~/.zshrc` if it is missing, uses a lighter CRT filter if there is no graphics card, and tells you which YouTube sessions it found. Run it without `sudo`. Every settings file it changes is backed up as `*.bak-<date>`. `./install.sh --yes` does not ask; `./install.sh --no-deps` only copies the files.
 
 | | |
 |---|---|
 | **Tested on** | Arch Linux, Debian 13 and Fedora 45. `zypper` (openSUSE) is not tested |
 | **mpv** | 0.39 or newer. Ubuntu 24.04 has an older one, so the installer stops there |
-| **kitty** | 0.51 or newer for the tabs and the CRT filter. Without it, the rest works |
+| **Terminals** | Tried on Debian 13: kitty, Konsole, GNOME Terminal, Xfce Terminal, MATE Terminal, Alacritty and xterm. In those that cannot open tabs by themselves, yt-x runs inside its own tmux (`YT_X_TMUX=0` in the config file: never) |
+| **CRT filter** | Only kitty 0.51 or newer can do it. From another terminal, `yt-x-crt` opens a kitty window. Without a graphics card it uses a lot of processor |
 | **Pictures** | kitty, or any terminal that [chafa](https://hpjansson.org/chafa/) supports, such as Konsole |
-| **Icons** | kitty has them. Other terminals need a [Nerd Font](https://www.nerdfonts.com) |
+| **Icons** | The installer adds the symbols of [Nerd Fonts](https://www.nerdfonts.com) if you have none |
 
 To update: `git pull && ./install.sh`. If videos stop working, update yt-dlp first (`yt-dlp -U`, or your package manager).
 
-To uninstall: delete the block between `# >>> enhanced-yt-x` and `# <<< enhanced-yt-x` in `~/.config/yt-x/config`, the folder `~/.config/yt-x/extensions/ui`, and the line `include yt-x-crt.conf` in `~/.config/kitty/kitty.conf`.
+To uninstall: delete the block between `# >>> enhanced-yt-x` and `# <<< enhanced-yt-x` in `~/.config/yt-x/config`, the folder `~/.config/yt-x/extensions/ui`, the lines `include yt-x-tabs.conf` and `include yt-x-crt.conf` in `~/.config/kitty/kitty.conf`, and `~/.local/share/konsole/yt-x.profile`.
 
 ## Keys while playing
 
@@ -63,17 +64,31 @@ To uninstall: delete the block between `# >>> enhanced-yt-x` and `# <<< enhanced
 | `w` | mark as watched in your account | | |
 | `b` | sponsors: undo the last skip, or on / off | `v` | bars |
 
-In kitty: `Ctrl+T` new tab, `Ctrl+W` close, `Ctrl+Shift+T` reopen, `Ctrl+Shift+N` incognito, `F2` CRT.
-`Ctrl+W` closes the tab even while typing a search.
+## Tabs
+
+| Key | |
+|---|---|
+| `Ctrl+T` | new tab |
+| `Ctrl+W` | close it, even while typing a search |
+| `Ctrl+R` | reopen the last one closed, where it was (kitty: also `Ctrl+Shift+T`) |
+| `Ctrl+X` | incognito tab (kitty: also `Ctrl+Shift+N`) |
+| `F2` | CRT filter (kitty) |
+
+To change tab, the keys of your terminal: `Ctrl+Shift+←` `→` in kitty, `Shift+←` `→` in Konsole, `Ctrl+PgUp` `PgDn` in the others.
+
+## If it does not find your account
+
+It looks each time yt-x is opened until there is one. If there is only one session it is used, and if there are several it asks once. `Account` in the main menu looks again. Check that you are signed in at youtube.com in that browser, not in a private window.
 
 ## Privacy
 
-- The browser session is read by yt-dlp when needed. Only the browser's name and profile folder are stored, in `~/.config/yt-x/my/`, never the cookies. Results fetched with the session are cached only while yt-x is open.
+- The browser session is read by yt-dlp when needed. Only the browser's name and profile folder are stored, in `~/.config/yt-x/my/`, never the cookies: they are copied to a temporary folder only while they are read. Results fetched with the session are cached only while yt-x is open.
 - **SponsorBlock** gets the first 4 characters of the hash of each video's id (`b` turns skipping off, not the request; remove `sponsor.lua` from `playback.ui` for that).
 - **Lyrics** (`y`) send the title and artist to [LRCLIB](https://lrclib.net).
 - **Add to YouTube history** is off by default. When on, what you watch past 80 % is marked as watched in your account.
 - **`p`**, **`h`** and **`w`** change your account: playlist, like and history.
 - Videos are opened without the session, unless YouTube refuses: age-restricted or private ones, or everything when it takes the connection for a bot, as with many VPNs. With a VPN on, playback and downloads use the session chosen in `VPN account` instead; the menus and the keys that change your account keep using the main one.
+- Opening the menu of a video already asks YouTube for it, as if you were going to play it, so that it starts sooner. It is not added to any history.
 - Using your account with yt-dlp has some risk of YouTube limiting it.
 - Do not publish `~/.config/yt-x/my/`: it has your history.
 

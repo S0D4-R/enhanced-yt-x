@@ -7,7 +7,7 @@ CONFIG_IMAGE_RENDERER="icat"
 YT_X_QUALITY="720" # preferred resolution
 CONFIG_MPV_ARGS="--fs=no --window-maximized=yes" # no spaces inside a value
 CONFIG_NO_OF_RECENT="200"
-# "auto": looks for browsers with a YouTube session and asks which one to use.
+# "auto": looks for browsers with a YouTube session: uses the only one, or asks which.
 # "": no account.
 CONFIG_BROWSER="auto"
 # <<< enhanced-yt-x

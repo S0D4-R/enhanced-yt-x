@@ -18,6 +18,10 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.request import urlopen
 
+sys.path.insert(0, str(Path(__file__).parent / "ytdlp"))  # to see the latest cookies
+unpacked = Path.home() / ".local/share/enhanced-yt-x/unpacked"  # see bin/yt-dlp
+if unpacked.is_dir():
+    sys.path.insert(0, str(unpacked))
 try:
     import yt_dlp
 except ImportError:  # yt-dlp's official file is also a Python package

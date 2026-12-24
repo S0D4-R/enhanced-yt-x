@@ -226,10 +226,9 @@ _yt_x_tab_resume() {
   esac
 }
 
-# Opens a closed tab in a new kitty tab.
+# Opens a closed tab in a new tab of the terminal.
 _yt_x_tab_launch() {
-  [ -n "$KITTY_WINDOW_ID" ] &&
-    kitten @ launch --type=tab --keep-focus --env "YT_X_TAB=$1" yt-x >/dev/null 2>&1
+  "$YT_X_NEW_TAB" --only-tab "YT_X_TAB=$1" >/dev/null 2>&1
 }
 
 _yt_x_tabs_menu() {
@@ -275,6 +274,28 @@ _yt_x_tabs_menu() {
   esac
 }
 
+# The keys of the tabs, in every menu. kitty and tmux have their own CTRL-T and
+# CTRL-W, and this never sees them.
+export YT_X_NEW_TAB="$CLI_EXTENSIONS_DIR/ui/newtab.sh"
+export YT_X_PID="$$"
+_yt_x_tab_keys="--bind='ctrl-t:execute-silent(\"\$YT_X_NEW_TAB\")' --bind='ctrl-w:execute-silent(\"\$YT_X_NEW_TAB\" --close)'
+ --bind='ctrl-r:execute-silent(\"\$YT_X_NEW_TAB\" YT_X_TAB=last)' --bind='ctrl-x:execute-silent(\"\$YT_X_NEW_TAB\" YT_X_INCOGNITO=1)'"
+YT_X_FZF_BASE="$YT_X_FZF_BASE $_yt_x_tab_keys"
+CONFIG_FZF_OPTS="$CONFIG_FZF_OPTS $_yt_x_tab_keys"
+export FZF_DEFAULT_OPTS="$CONFIG_FZF_OPTS"
+
+# In a terminal that cannot open tabs by itself, yt-x goes on inside tmux.
+# YT_X_TMUX=0 in the config file: never.
+_yt_x_tabs_wrap() {
+  [ -z "$TMUX" ] && [ "$YT_X_TMUX" != "0" ] && [ "$CONFIG_LAUNCHER" = "fzf" ] && [ -t 0 ] && [ -t 1 ] || return 0
+  command -v tmux >/dev/null 2>&1 && ! "$YT_X_NEW_TAB" --native || return 0
+  _app_runtime_clean_up # the one inside is another
+  # The same command as this one, whatever its options were.
+  xargs -0 -a "/proc/$$/cmdline" tmux -L yt-x -f "$CLI_EXTENSIONS_DIR/ui/tabs.tmux" new-session \
+    env COLORTERM=truecolor YT_X_TERMINAL="$TERM_PROGRAM" ${YT_X_INCOGNITO:+YT_X_INCOGNITO="$YT_X_INCOGNITO"} ${YT_X_REOPEN:+YT_X_TAB="$YT_X_REOPEN"} && exit
+  YT_X_TMUX=0 exec "$CLI_PATH" # shortcut: without its options; only if tmux does not start
+}
+
 # Runs once, before the first main menu.
 _yt_x_tabs_start() {
   local id dir tabs
@@ -298,6 +319,8 @@ _yt_x_tabs_start() {
     id="${id##*/}"
     [ "$id" != "$YT_X_TAB_ID" ] && _yt_x_tab_alive "$id" && return
   done
+  # What yt_x.py makes yt-dlp keep: 5 MB for each version of YouTube's player.
+  find "${XDG_CACHE_HOME:-$HOME/.cache}/yt-dlp/challenge-solver" -name 'player*' -mtime +7 -delete 2>/dev/null
   tabs="$(_yt_x_tabs_closed)"
   printf '%s\n' "$tabs" | tail -n "+$((YT_X_TABS_MAX + 1))" | while read -r _ id; do
     rm -rf "${YT_X_TABS:?}/${id:?}"

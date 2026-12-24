@@ -13,6 +13,14 @@ key("DOWN", "quieter", "osd-msg-bar add volume -5")
 key("Ctrl+UP", "louder-fine", "osd-msg-bar add volume 1")
 key("Ctrl+DOWN", "quieter-fine", "osd-msg-bar add volume -1")
 key("SPACE", "pause", "cycle pause")
+-- kitty has its own CTRL-T and CTRL-W and this never sees them. Other terminals: see newtab.sh.
+for name, option in pairs({ ["Ctrl+t"] = "", ["Ctrl+w"] = "--close", ["Ctrl+r"] = "YT_X_TAB=last", ["Ctrl+x"] = "YT_X_INCOGNITO=1" }) do
+  mp.add_key_binding(name, "tab-" .. name, function()
+    local args = { os.getenv("YT_X_NEW_TAB") }
+    if option ~= "" then args[2] = option end
+    mp.command_native_async({ name = "subprocess", playback_only = false, args = args }, function() end)
+  end)
+end
 key("l", "fragment", "osd-msg ab-loop") -- start, end, off
 key("k", "loop", "cycle-values loop-file inf no")
 
@@ -208,8 +216,8 @@ local HELP = {
   { "a", "add to my queue" }, { "Q", "my queue" }, { "p", "add to a playlist of my YouTube account" },
   { "h", "like in my account (again: take it back)" }, { "w", "mark as watched in my account" },
   { "z", "sleep timer" }, { "b", "sponsors: go back to the last one skipped, or on / off" },
-  { "v", "bars (only audio)" }, { "q", "quit" }, { "Ctrl+T", "new tab (terminal)" }, { "Ctrl+W", "close the tab (terminal)" },
-  { "Ctrl+Shift+T", "reopen the last tab closed (terminal)" }, { "Ctrl+Shift+N", "incognito tab (terminal)" }, { "F2", "CRT filter (terminal)" },
+  { "v", "bars (only audio)" }, { "q", "quit" }, { "Ctrl+T", "new tab" }, { "Ctrl+W", "close the tab" },
+  { "Ctrl+R", "reopen the last tab closed" }, { "Ctrl+X", "incognito tab" }, { "F2", "CRT filter (kitty)" },
 }
 mp.add_key_binding("?", "help", function()
   local items = {}

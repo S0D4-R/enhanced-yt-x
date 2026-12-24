@@ -1,8 +1,14 @@
 #!/usr/bin/env sh
 # "Account" and "Incognito" in the main menu.
 # CONFIG_BROWSER="auto" in the config file looks for browsers with a YouTube
-# session and asks which one to use. The answer is kept in my/account.
+# session: the only one there is, or it asks which. The answer is kept in my/account
+# ("none": no account). If there are none, it looks again the next time.
 # Incognito (also: YT_X_INCOGNITO=1 yt-x): no account, nothing added to the history.
+
+# What install.sh downloads goes first, even if this terminal does not have it in PATH.
+export PATH="$HOME/.local/bin:$PATH"
+# So that yt-dlp sees the sessions opened a moment ago.
+export PYTHONPATH="$CLI_EXTENSIONS_DIR/ui/ytdlp${PYTHONPATH:+:$PYTHONPATH}"
 
 YT_X_ACCOUNT_FILE="$CLI_MY_DIR/account"
 # It exists if what you watch here (80% or more) also goes to your YouTube history.
@@ -19,49 +25,81 @@ _yt_x_load_account() {
   if [ "$YT_X_INCOGNITO" = "1" ]; then
     CONFIG_BROWSER=""
     CONFIG_ENABLE_SEARCH_HISTORY="false"
-  elif [ -f "$YT_X_ACCOUNT_FILE" ]; then
+  elif [ -s "$YT_X_ACCOUNT_FILE" ] && [ -n "$(cat "$YT_X_ACCOUNT_FILE")" ]; then
     CONFIG_BROWSER="$(cat "$YT_X_ACCOUNT_FILE")"
+    [ "$CONFIG_BROWSER" = "none" ] && CONFIG_BROWSER=""
   elif [ "$YT_X_CONFIG_BROWSER" = "auto" ]; then
     CONFIG_BROWSER=""
-    YT_X_ASK_ACCOUNT=1 # asked in the main menu
+    YT_X_FIND_ACCOUNT=1 # in the main menu
   else
     CONFIG_BROWSER="$YT_X_CONFIG_BROWSER"
   fi
 }
 
+_yt_x_sessions() {
+  python3 -I "$CLI_EXTENSIONS_DIR/ui/accounts.py"
+}
+
 # Asks for a browser session. $1: extra first option   $2: question
+# $3: sessions, if they are known already
 # Sets YT_X_PICKED (for yt-dlp, empty for none) and YT_X_PICKED_LABEL.
 _yt_x_pick_session() {
-  local found choice line spec profile link
-  found="$(python3 -I "$CLI_EXTENSIONS_DIR/ui/accounts.py")"
+  local found choice
+  found="${3:-$(_yt_x_sessions)}"
+  [ -n "$found" ] || _yt_x_note "No browser here is signed in to YouTube. Sign in with one and choose this again"
   choice="$(printf '%s\n%s\nNo account\n' "$1" "$(printf '%s' "$found" | cut -f1)" | sed '/^$/d' | ui_launcher "${2:-YouTube session to use}")"
 
   case "$choice" in
   "") return 1 ;;
-  "No account" | "$1") spec="" ;;
-  *)
-    line="$(printf '%s\n' "$found" | awk -F '\t' -v label="$choice" '$1 == label { print; exit }')"
-    spec="$(printf '%s' "$line" | cut -f2)"
-    profile="$(printf '%s' "$line" | cut -f3)"
-    # yt-x splits options on spaces, so reach those profiles through a link.
-    case "$profile" in
-    *" "*)
-      link="${XDG_DATA_HOME:-$HOME/.local/share}/yt-x-profiles/$(printf '%s' "$profile" | cksum | cut -d' ' -f1)"
-      mkdir -p "${link%/*}" && ln -sfn "$profile" "$link" && profile="$link"
-      ;;
-    esac
-    spec="${spec%%\{\}*}$profile${spec#*\{\}}"
+  "No account" | "$1")
+    YT_X_PICKED=
+    YT_X_PICKED_LABEL="$choice"
+    ;;
+  *) _yt_x_use_session "$(printf '%s\n' "$found" | awk -F '\t' -v label="$choice" '$1 == label { print; exit }')" ;;
+  esac
+}
+
+# $1: line of accounts.py
+_yt_x_use_session() {
+  local spec profile link
+  spec="$(printf '%s' "$1" | cut -f2)"
+  profile="$(printf '%s' "$1" | cut -f3)"
+  # yt-x splits options on spaces, so reach those profiles through a link.
+  case "$profile" in
+  *" "*)
+    link="${XDG_DATA_HOME:-$HOME/.local/share}/yt-x-profiles/$(printf '%s' "$profile" | cksum | cut -d' ' -f1)"
+    mkdir -p "${link%/*}" && ln -sfn "$profile" "$link" && profile="$link"
     ;;
   esac
-  YT_X_PICKED="$spec"
-  YT_X_PICKED_LABEL="$choice"
+  YT_X_PICKED="${spec%%\{\}*}$profile${spec#*\{\}}"
+  YT_X_PICKED_LABEL="$(printf '%s' "$1" | cut -f1)"
 }
 
 _yt_x_choose_account() {
-  _yt_x_pick_session || return 1
-  (umask 077 && printf '%s\n' "$YT_X_PICKED" >"$YT_X_ACCOUNT_FILE")
+  _yt_x_pick_session "" "" "$1" || return 1
+  _yt_x_save_account
+}
+
+_yt_x_save_account() {
+  (umask 077 && printf '%s\n' "${YT_X_PICKED:-none}" >"$YT_X_ACCOUNT_FILE")
   YT_X_INCOGNITO=
   CONFIG_BROWSER="$YT_X_PICKED"
+}
+
+# Nothing chosen yet: uses the only session there is, or asks which one.
+_yt_x_find_account() {
+  local found
+  found="$(_yt_x_sessions)"
+  [ -n "$found" ] || return 0 # looks again the next time
+  # An empty file: "No account", chosen in an older version perhaps because it
+  # had not found any.
+  if [ "$(printf '%s\n' "$found" | wc -l)" -gt 1 ] || [ -f "$YT_X_ACCOUNT_FILE" ]; then
+    _yt_x_choose_account "$found"
+  else
+    _yt_x_use_session "$found"
+    _yt_x_save_account
+    _yt_x_note "Using your YouTube session of ${YT_X_PICKED_LABEL% (used *}. \"Account\" changes it"
+  fi
 }
 
 _yt_x_vpn_choose() {
@@ -136,10 +174,11 @@ _yt_x_main_extra() {
 
 menu_main() {
   local extra incognito history order last
+  [ -n "$YT_X_STARTED" ] || _yt_x_tabs_wrap
   _state_init
-  if [ "$YT_X_ASK_ACCOUNT" = "1" ] && [ "$YT_X_INCOGNITO" != "1" ]; then
-    YT_X_ASK_ACCOUNT=
-    _yt_x_choose_account
+  if [ "$YT_X_FIND_ACCOUNT" = "1" ] && [ "$YT_X_INCOGNITO" != "1" ]; then
+    YT_X_FIND_ACCOUNT=
+    _yt_x_find_account
   fi
   if [ -z "$YT_X_STARTED" ]; then
     YT_X_STARTED=1

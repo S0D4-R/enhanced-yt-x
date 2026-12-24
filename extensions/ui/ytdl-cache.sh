@@ -16,7 +16,7 @@ dir="$YT_X_YTDL_CACHE"
 if [ "$1" = "--prefetch" ]; then
   # Same arguments mpv used last time (quality included), with another URL.
   url="$2"
-  [ -s "$dir/last-args" ] || exit 1
+  [ -s "$dir/last-args" ] || cp "$YT_X_LAST_ARGS" "$dir/last-args" 2>/dev/null || exit 1
   set --
   while IFS= read -r arg; do set -- "$@" "$arg"; done <"$dir/last-args"
   set -- "$@" "$url"
@@ -30,6 +30,7 @@ else
     [ "$i" -lt "$n" ] && printf '%s\n' "$arg"
   done >"$tmp"
   mv "$tmp" "$dir/last-args"
+  [ -n "$YT_X_LAST_ARGS" ] && cp "$dir/last-args" "$YT_X_LAST_ARGS.$$" && mv "$YT_X_LAST_ARGS.$$" "$YT_X_LAST_ARGS"
 fi
 
 # Stream addresses only work from the IP that asked for them. The interface number

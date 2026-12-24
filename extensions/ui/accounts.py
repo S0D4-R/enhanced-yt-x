@@ -10,9 +10,13 @@ import os
 import re
 import sqlite3
 import sys
+import tempfile
 import time
 from pathlib import Path
 from urllib.parse import quote
+
+sys.path.insert(0, str(Path(__file__).parent / "ytdlp"))
+import yt_x_cookies  # noqa: E402
 
 HOME = Path.home()
 CONFIG = HOME / ".config"
@@ -21,6 +25,7 @@ FLATPAK = HOME / ".var/app"
 FIREFOX = {
     "Firefox": [HOME / ".mozilla/firefox", CONFIG / "mozilla/firefox",
                 FLATPAK / "org.mozilla.firefox/.mozilla/firefox",
+                FLATPAK / "org.mozilla.firefox/config/mozilla/firefox",
                 HOME / "snap/firefox/common/.mozilla/firefox"],
     "Zen": [CONFIG / "zen", HOME / ".zen", FLATPAK / "app.zen_browser.zen/.zen"],
     "LibreWolf": [HOME / ".librewolf", CONFIG / "librewolf/librewolf",
@@ -29,9 +34,11 @@ FIREFOX = {
     "Waterfox": [HOME / ".waterfox"],
 }
 CHROMIUM = {  # yt-dlp name: (label, folders)
-    "chromium": ("Chromium", [CONFIG / "chromium"]),
-    "chrome": ("Chrome", [CONFIG / "google-chrome"]),
-    "brave": ("Brave", [CONFIG / "BraveSoftware/Brave-Browser"]),
+    "chromium": ("Chromium", [CONFIG / "chromium", HOME / "snap/chromium/common/chromium",
+                              FLATPAK / "org.chromium.Chromium/config/chromium"]),
+    "chrome": ("Chrome", [CONFIG / "google-chrome", FLATPAK / "com.google.Chrome/config/google-chrome"]),
+    "brave": ("Brave", [CONFIG / "BraveSoftware/Brave-Browser",
+                        FLATPAK / "com.brave.Browser/config/BraveSoftware/Brave-Browser"]),
     "edge": ("Edge", [CONFIG / "microsoft-edge"]),
     "opera": ("Opera", [CONFIG / "opera"]),
     "vivaldi": ("Vivaldi", [CONFIG / "vivaldi"]),
@@ -39,8 +46,21 @@ CHROMIUM = {  # yt-dlp name: (label, folders)
 
 
 def rows(database, query):
+    wal = Path(f"{database}-wal")
     try:
-        con = sqlite3.connect(f"file:{quote(str(database))}?mode=ro&immutable=1", uri=True)
+        if wal.exists() and wal.stat().st_size:  # the latest cookies are there
+            with tempfile.TemporaryDirectory() as folder:  # only for this user
+                copy = Path(folder) / "cookies.sqlite"
+                yt_x_cookies.copy(str(database), str(copy))
+                return read(copy, "", query)
+        return read(database, "?mode=ro&immutable=1", query)
+    except OSError:
+        return []
+
+
+def read(database, options, query):
+    try:
+        con = sqlite3.connect(f"file:{quote(str(database))}{options}", uri=True)
         try:
             return con.execute(query).fetchall()
         finally:

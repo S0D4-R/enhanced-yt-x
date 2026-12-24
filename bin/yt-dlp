@@ -1,0 +1,22 @@
+#!/bin/sh
+# yt-dlp's official file is a zip that Python compiles again every time, which takes
+# a second or more. This keeps it unpacked, and "yt-dlp -U" still updates it.
+dir="$HOME/.local/share/enhanced-yt-x"
+case " $* " in
+*" -U "* | *" --update "* | *" --update-to "*)
+  "$dir/yt-dlp" "$@"
+  exit
+  ;;
+esac
+if ! [ -d "$dir/unpacked" ] || [ "$dir/yt-dlp" -nt "$dir/unpacked/.done" ]; then
+  new="$dir/unpacked.$$"
+  if python3 -I -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])' "$dir/yt-dlp" "$new" &&
+    touch "$new/.done"; then
+    rm -rf "$dir/unpacked"
+    mv -T "$new" "$dir/unpacked" 2>/dev/null || rm -rf "$new" # another one was faster
+  else
+    rm -rf "$new"
+    exec "$dir/yt-dlp" "$@"
+  fi
+fi
+exec python3 "$dir/unpacked/__main__.py" "$@"
