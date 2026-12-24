@@ -4,6 +4,7 @@ Each address names two servers, "mn=first,second": browsers go to the second whe
 first fails, which happens with those that internet providers have at home, but
 yt-dlp and mpv only know the first.
 
+  yt_x_servers.py --test URL  shows what each server answers
   yt_x_servers.py FILE.json   waits until they can be used and corrects the file. Exit code 3: its addresses no longer work.
 """
 import json
@@ -55,7 +56,7 @@ def videos(info):
 def check(url):
     """Returns the server to use instead (None: the same) and how the first one is."""
     state = probe(url)
-    if state == DEAD:
+    if state != ANSWERS:  # those at internet providers may also refuse what the others give
         for other in others(url):
             if probe(url.replace(host(url), other, 1)) == ANSWERS:
                 return other, state
@@ -79,7 +80,7 @@ def fix(info):
             # The second server may be another for this format, if the first is the same.
             new = next(others(video["url"])) if results[old][0] != "redirector.googlevideo.com" else results[old][0]
             video["url"] = video["url"].replace(old, new, 1)
-    return bool(done), any(state == REFUSED for _, state in results.values())
+    return bool(done), any(state == REFUSED and not other for other, state in results.values())
 
 
 def wait(info):
@@ -88,6 +89,34 @@ def wait(info):
     chosen = info.get("requested_formats") or [info]
     until = max((video.get("available_at") or 0 for video in chosen), default=0)
     time.sleep(min(max(until - time.time(), 0), 60))
+
+
+def test(address):
+    """Prints what happens with a video, without addresses or IPs, to ask for help."""
+    for command in (["mpv", "--version"], ["yt-dlp", "--version"], ["curl", "--version"]):
+        print(command[0], subprocess.run(command, capture_output=True, text=True, check=False).stdout.split("\n")[0][:40])
+    result = subprocess.run(["yt-dlp", "-J", "--no-playlist", "--", address], capture_output=True, text=True, check=False)
+    if result.returncode:
+        sys.exit(result.stderr[-500:])
+    info = json.loads(result.stdout)
+    chosen = info.get("requested_formats") or [info]
+    print("wait:", max(round((video.get("available_at") or 0) - time.time()) for video in chosen), "s")
+    for moment in ("at once", "after the wait", "10 s later"):
+        for video in videos(chosen):
+            url = video["url"]
+            print(f"{moment}, {video.get('format_id')}:", ", ".join(
+                f"{name.split('.')[0]} {probe(url.replace(host(url), name, 1))}" for name in (host(url), *others(url))))
+        if moment == "at once":
+            wait(info)
+        elif moment == "after the wait":
+            time.sleep(10)
+    for video in videos(chosen):
+        url = video["url"]
+        seen = subprocess.run(
+            ["curl", "-sL", "-r", "0-1", "-o", os.devnull, "-m", "8", "-w", "%{url_effective}",
+             url.replace(host(url), "redirector.googlevideo.com", 1)], capture_output=True, text=True, check=False).stdout
+        ip, mine = (re.search(rf"[?&]{key}=([^&]+)", seen) for key in ("ip", "mip"))
+        print("the video is asked for from another public IP:", "yes" if mine and ip and mine[1] != ip[1] else "no")
 
 
 def main(path):
@@ -103,4 +132,4 @@ def main(path):
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1]))
+    sys.exit(test(sys.argv[2]) if sys.argv[1] == "--test" else main(sys.argv[1]))
